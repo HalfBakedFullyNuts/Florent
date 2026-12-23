@@ -1,13 +1,25 @@
 "use client";
 
 import React, { useMemo } from 'react';
-import { AlertTriangle, ExternalLink, Hammer } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Hammer, Package, Rocket, Swords, X } from 'lucide-react';
 import type { PlanetSummary as PlanetSummaryType } from '../lib/game/selectors';
 import { ManualLink } from '@/components/ui/ManualLink';
 import { MANUAL_LINKS } from '../lib/constants/manualLinks';
 import { ItemIcon } from '@/components/ui/ItemIcon';
 import { RESOURCE_META, formatSigned, formatThousands, formatWithK } from '@/components/ui/resources';
 import { STARTING_PLANET_LIMIT, STARTING_QUEUE_LENGTH } from '../lib/sim/rules/constants';
+import { isTransportShipId, type TransportShipId } from '../lib/constants/transport';
+
+export interface PlanetTransferDisplay {
+  id: string;
+  direction: 'out' | 'in';
+  peerName: string;
+  shipName: string;
+  shipCount: number;
+  departureTurn: number;
+  arrivalTurn: number;
+  cargoSummary: string;
+}
 
 export interface PlanetDashboardProps {
   summary: PlanetSummaryType;
@@ -19,19 +31,32 @@ export interface PlanetDashboardProps {
   onDemolish?: (structureId: string) => void;
   /** Set of structure IDs that are safe to schedule for demolition right now. */
   demolishableIds?: ReadonlySet<string>;
+  /** Stockpile-driven expansion & transport actions from the Ships panel. */
+  onColonize?: () => void;
+  onInvade?: () => void;
+  onTransport?: (shipId: TransportShipId) => void;
+  /** Non-null when planet limit blocks claiming another planet. */
+  addPlanetBlockReason?: string | null;
+  /** True when at least one other planet exists to receive cargo. */
+  canTransport?: boolean;
+  /** Transfers departing from or arriving at the currently viewed planet. */
+  transfers?: PlanetTransferDisplay[];
+  onCancelTransfer?: (transferId: string) => void;
 }
 
 const SHIP_SORT_ORDER: Record<string, number> = {
   outpost_ship: 0,
-  scout: 1,
+  invasion_ship: 1,
   freighter: 2,
-  invasion_ship: 3,
-  fighter: 4,
-  bomber: 5,
-  frigate: 6,
-  destroyer: 7,
-  cruiser: 8,
-  battleship: 9,
+  merchant: 3,
+  trader: 4,
+  scout: 5,
+  fighter: 6,
+  bomber: 7,
+  frigate: 8,
+  destroyer: 9,
+  cruiser: 10,
+  battleship: 11,
 };
 
 const STOCK_RESOURCES = ['metal', 'mineral', 'food', 'energy', 'research_points'] as const;
@@ -72,7 +97,78 @@ function DashPanel({ title, href, manualLabel, extra, meta, children }: DashPane
   );
 }
 
-export const PlanetDashboard = React.memo(function PlanetDashboard({ summary, defs, turnsToHousingCap, stocksEstimated, onDemolish, demolishableIds }: PlanetDashboardProps) {
+interface ShipActionConfig {
+  label: string;
+  title: string;
+  disabled: boolean;
+  accentClass: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+}
+
+function getShipAction(
+  shipId: string,
+  soldiers: number,
+  props: Pick<
+    PlanetDashboardProps,
+    'onColonize' | 'onInvade' | 'onTransport' | 'addPlanetBlockReason' | 'canTransport'
+  >,
+): ShipActionConfig | null {
+  if (shipId === 'outpost_ship' && props.onColonize) {
+    const blocked = Boolean(props.addPlanetBlockReason);
+    return {
+      label: 'Colonize',
+      title: props.addPlanetBlockReason ?? 'Colonize a new planet from this turn',
+      disabled: blocked,
+      accentClass: 'text-oiii',
+      icon: <Rocket aria-hidden="true" className="h-3 w-3" />,
+      onClick: props.onColonize,
+    };
+  }
+  if (shipId === 'invasion_ship' && props.onInvade) {
+    const noSoldiers = soldiers < 1;
+    const blocked = noSoldiers || Boolean(props.addPlanetBlockReason);
+    const title = noSoldiers
+      ? 'Need at least 1 soldier on this planet to invade'
+      : props.addPlanetBlockReason ?? 'Invade a planet from this turn';
+    return {
+      label: 'Invade',
+      title,
+      disabled: blocked,
+      accentClass: 'text-halpha-soft',
+      icon: <Swords aria-hidden="true" className="h-3 w-3" />,
+      onClick: props.onInvade,
+    };
+  }
+  if (isTransportShipId(shipId) && props.onTransport) {
+    const blocked = !props.canTransport;
+    return {
+      label: 'Load',
+      title: blocked ? 'Claim another planet before transferring cargo' : 'Load cargo and colonists to send to another planet',
+      disabled: blocked,
+      accentClass: 'text-res-energy',
+      icon: <Package aria-hidden="true" className="h-3 w-3" />,
+      onClick: () => props.onTransport?.(shipId),
+    };
+  }
+  return null;
+}
+
+export const PlanetDashboard = React.memo(function PlanetDashboard({
+  summary,
+  defs,
+  turnsToHousingCap,
+  stocksEstimated,
+  onDemolish,
+  demolishableIds,
+  onColonize,
+  onInvade,
+  onTransport,
+  addPlanetBlockReason,
+  canTransport,
+  transfers,
+  onCancelTransfer,
+}: PlanetDashboardProps) {
   const shipsList = useMemo(() => {
     return Object.entries(summary.ships)
       .map(([shipId, count]) => ({ id: shipId, name: defs[shipId]?.name || titleCaseId(shipId), count }))
@@ -93,7 +189,7 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({ summary, de
   const orbitalFree = Math.max(0, summary.space.orbitalCap - summary.space.orbitalUsed);
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.5fr)]">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.5fr)]">
       <DashPanel title="Resources" href={MANUAL_LINKS.resources} manualLabel="IC manual: resources">
         <ResourcesTable summary={summary} stocksEstimated={stocksEstimated} />
       </DashPanel>
@@ -110,18 +206,85 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({ summary, de
       >
         {shipsList.length > 0 ? (
           <ul className="flex flex-col">
-            {shipsList.map((ship) => (
-              <li key={ship.id} className="flex h-8 items-center justify-between border-b border-filament/60 text-sm font-semibold last:border-0">
-                <span className="flex min-w-0 items-center gap-2 text-ink">
-                  <ItemIcon itemId={ship.id} size={18} />
-                  <span className="truncate">{ship.name}</span>
-                </span>
-                <span className="text-ink-2">×{ship.count}</span>
-              </li>
-            ))}
+            {shipsList.map((ship) => {
+              const action = getShipAction(ship.id, summary.population.soldiers, {
+                onColonize,
+                onInvade,
+                onTransport,
+                addPlanetBlockReason,
+                canTransport,
+              });
+              return (
+                <li key={ship.id} className="flex h-8 items-center justify-between border-b border-filament/60 text-sm font-semibold last:border-0">
+                  {action ? (
+                    <button
+                      type="button"
+                      onClick={action.onClick}
+                      disabled={action.disabled}
+                      title={action.title}
+                      aria-label={`${ship.name}: ${action.label}`}
+                      className="-mx-1.5 flex h-8 w-[calc(100%+0.75rem)] items-center justify-between gap-2 rounded-ctl px-1.5 text-left transition-colors hover:bg-veil disabled:cursor-not-allowed disabled:opacity-55"
+                    >
+                      <span className="flex min-w-0 items-center gap-2 text-ink">
+                        <ItemIcon itemId={ship.id} size={18} />
+                        <span className="truncate">{ship.name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span className={`inline-flex items-center gap-1 rounded-sm border border-filament bg-void/70 px-1.5 py-0.5 text-[11px] font-semibold ${action.accentClass}`}>
+                          {action.icon}
+                          {action.label}
+                        </span>
+                        <span className="text-ink-2">×{ship.count}</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <>
+                      <span className="flex min-w-0 items-center gap-2 text-ink">
+                        <ItemIcon itemId={ship.id} size={18} />
+                        <span className="truncate">{ship.name}</span>
+                      </span>
+                      <span className="text-ink-2">×{ship.count}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="py-4 text-center text-sm text-ink-3">No ships</p>
+        )}
+        {transfers && transfers.length > 0 && (
+          <div className="mt-2 border-t border-filament pt-2">
+            <div className="eyebrow mb-1">Transfers</div>
+            <ul className="space-y-1 text-xs">
+              {transfers.map((tr) => (
+                <li key={tr.id} className="flex items-start justify-between gap-1.5 rounded-ctl bg-void/70 px-2 py-1">
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-ink">
+                      {tr.direction === 'out' ? `→ ${tr.peerName}` : `← ${tr.peerName}`}{' '}
+                      <span className="text-ink-3">
+                        T{tr.departureTurn}→T{tr.arrivalTurn}
+                      </span>
+                    </div>
+                    <div className="truncate text-ink-2">
+                      {tr.shipCount}× {tr.shipName} · {tr.cargoSummary}
+                    </div>
+                  </div>
+                  {onCancelTransfer && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelTransfer(tr.id)}
+                      aria-label={`Cancel transfer to ${tr.peerName}`}
+                      title="Cancel scheduled transfer"
+                      className="btn btn-ghost btn-sm btn-icon h-5! w-5! shrink-0 text-ink-3 hover:text-danger!"
+                    >
+                      <X aria-hidden="true" className="h-3! w-3!" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <div className="mt-auto flex items-center justify-between border-t border-filament pt-2 text-sm font-semibold">
           <span className="text-ink-2">Planet limit</span>

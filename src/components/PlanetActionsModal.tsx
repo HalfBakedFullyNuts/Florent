@@ -9,6 +9,7 @@ interface PlanetActionsModalProps {
   planetName: string;
   planetLabel: string;       // e.g. "P2"
   blockReason: string | null; // null = can delete, string = reason it cannot
+  expansionMethod?: 'outpost' | 'invasion';
   onModify: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -19,6 +20,7 @@ export function PlanetActionsModal({
   planetName,
   planetLabel,
   blockReason,
+  expansionMethod = 'outpost',
   onModify,
   onDelete,
   onClose,
@@ -88,7 +90,9 @@ export function PlanetActionsModal({
             Remove <span className="font-semibold">{planetName}</span>?
           </p>
           <p className="text-sm text-ink-2">
-            The outpost ship used to colonise it will be returned.
+            {expansionMethod === 'invasion'
+              ? 'The soldiers spent on this invasion will be returned.'
+              : 'The outpost ship used to colonise it will be returned.'}
           </p>
         </div>
       )}

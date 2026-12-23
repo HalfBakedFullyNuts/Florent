@@ -23,10 +23,14 @@ import LZString from 'lz-string';
 import {
   GameState,
   PlanetConfig,
+  type PlanetTransfer,
+  type PlanetTransferInput,
   addPlanet,
+  addTransfer,
   getLocalResearchGateForItem,
   refreshLocalResearchGates,
   removePlanet,
+  removeTransfer,
   resetToHomeworld,
   updatePlanetConfig,
 } from './gameState';
@@ -41,8 +45,17 @@ import {
 } from '../constants/planet';
 import {
   DEFAULT_EXPANSION_TRAVEL_CHOICE,
+  DEFAULT_TRAVEL_TICKS,
   type ExpansionTravelChoice,
 } from '../constants/travel';
+import {
+  TRANSPORT_CARGO_KEYS,
+  TRANSPORT_SHIP_IDS,
+  type TransportCargo,
+  type TransportShipId,
+  createEmptyTransportCargo,
+  normalizeTransportCargo,
+} from '../constants/transport';
 
 const STATE_VERSION_V1 = 1;
 const STATE_VERSION_V2 = 2;
@@ -184,6 +197,18 @@ const EXPANSION_TRAVEL_FROM_CODE: Record<number, ExpansionTravelChoice> = {
   1: 'inside_galaxy',
   2: 'galaxy_to_galaxy',
 };
+const EXPANSION_CODE_INVASION = 3;
+const EXPANSION_CUSTOM_OUTPOST_OFFSET = 3;
+const TRANSPORT_SHIP_TO_CODE: Record<TransportShipId, number> = {
+  freighter: 0,
+  merchant: 1,
+  trader: 2,
+};
+const TRANSPORT_SHIP_FROM_CODE: Record<number, TransportShipId> = {
+  0: 'freighter',
+  1: 'merchant',
+  2: 'trader',
+};
 
 // ---------------------------------------------------------------------------
 // Command types
@@ -215,7 +240,9 @@ type V2CommandType =
   | ['xa']                                  // reset all additional planets and home queue
   | ['sf', number, string, number]          // accept shortfall: planetIdx, laneCode, seqId
   | ['x', number]                           // reset: planetIdx
-  | ['dp', number];                         // delete planet: planetIdx
+  | ['dp', number]                          // delete planet: planetIdx
+  | ['tr', number, number, number, number, number, number, number, number, number, number, number, number, number]
+  | ['ct', number];                         // cancel transfer: transferSeqId
 
 // Union used at runtime
 type CommandType = V1CommandType | V2CommandType;
@@ -231,6 +258,8 @@ interface V2CompactPlanetConfig {
   p?: number;
   b?: [number, number, number, number];
   tc?: number;
+  tt?: number;
+  sc?: number;
   o?: number;
   d?: number;
 }
@@ -282,10 +311,18 @@ function compactPlanetConfigV2(config: PlanetConfig): V2CompactPlanetConfig {
   ];
   if (b.some((v, i) => v !== DEFAULT_STARTING_STRUCTURES[i])) compact.b = b;
   if (config.expansion) {
-    compact.tc =
-      EXPANSION_TRAVEL_TO_CODE[
-        config.expansion.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE
-      ];
+    if (config.expansion.method === 'invasion') {
+      compact.tc = EXPANSION_CODE_INVASION;
+      compact.tt = Math.max(1, Math.floor(config.expansion.travelTicks ?? DEFAULT_TRAVEL_TICKS));
+      compact.sc = Math.max(1, Math.floor(config.expansion.soldierCost ?? 1));
+    } else if (config.expansion.travelTicks !== undefined) {
+      compact.tc = Math.max(1, Math.floor(config.expansion.travelTicks)) + EXPANSION_CUSTOM_OUTPOST_OFFSET;
+    } else {
+      compact.tc =
+        EXPANSION_TRAVEL_TO_CODE[
+          config.expansion.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE
+        ];
+    }
     if (config.expansion.sourcePlanetIndex !== undefined) {
       compact.o = config.expansion.sourcePlanetIndex;
     }
@@ -296,14 +333,44 @@ function compactPlanetConfigV2(config: PlanetConfig): V2CompactPlanetConfig {
   return compact;
 }
 
+function expandPlanetExpansionV2(
+  compact: V2CompactPlanetConfig
+): PlanetConfig['expansion'] {
+  if (compact.tc === EXPANSION_CODE_INVASION) {
+    return {
+      method: 'invasion',
+      travelTicks: Math.max(1, Math.floor(compact.tt ?? DEFAULT_TRAVEL_TICKS)),
+      soldierCost: Math.max(1, Math.floor(compact.sc ?? 1)),
+      sourcePlanetIndex: compact.o,
+      departureTurn: compact.d,
+    };
+  }
+  if (compact.tc !== undefined && compact.tc > EXPANSION_CUSTOM_OUTPOST_OFFSET) {
+    return {
+      method: 'outpost',
+      travelTicks: compact.tc - EXPANSION_CUSTOM_OUTPOST_OFFSET,
+      sourcePlanetIndex: compact.o,
+      departureTurn: compact.d,
+    };
+  }
+  if (compact.tc !== undefined || compact.o !== undefined || compact.d !== undefined) {
+    const travelChoice =
+      compact.tc !== undefined
+        ? EXPANSION_TRAVEL_FROM_CODE[compact.tc] ?? DEFAULT_EXPANSION_TRAVEL_CHOICE
+        : DEFAULT_EXPANSION_TRAVEL_CHOICE;
+    return {
+      travelChoice,
+      sourcePlanetIndex: compact.o,
+      departureTurn: compact.d,
+    };
+  }
+  return undefined;
+}
+
 function expandPlanetConfigV2(compact: V2CompactPlanetConfig): PlanetConfig {
   const a = compact.a ?? DEFAULT_ABUNDANCE;
   const s = compact.s ?? DEFAULT_SPACE;
   const b = compact.b ?? DEFAULT_STARTING_STRUCTURES;
-  const travelChoice =
-    compact.tc !== undefined
-      ? EXPANSION_TRAVEL_FROM_CODE[compact.tc] ?? DEFAULT_EXPANSION_TRAVEL_CHOICE
-      : undefined;
   return {
     name: compact.n,
     startTurn: compact.st ?? 1,
@@ -321,14 +388,7 @@ function expandPlanetConfigV2(compact: V2CompactPlanetConfig): PlanetConfig {
         solar_generator: b[3],
       },
     },
-    expansion:
-      travelChoice !== undefined || compact.o !== undefined || compact.d !== undefined
-        ? {
-            travelChoice: travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE,
-            sourcePlanetIndex: compact.o,
-            departureTurn: compact.d,
-          }
-        : undefined,
+    expansion: expandPlanetExpansionV2(compact),
   };
 }
 
@@ -353,6 +413,8 @@ export interface CommandHistoryCheckpoint {
   length: number;
   nextSeqId: number;
   entryIdToSeqId: Map<string, number>;
+  nextTransferSeqId: number;
+  transferIdToSeqId: Map<string, number>;
 }
 
 export class CommandHistory {
@@ -361,6 +423,8 @@ export class CommandHistory {
   private nextSeqId = 1;
   // maps live entryId (from queueItem result) → seqId stored in URL
   private entryIdToSeqId = new Map<string, number>();
+  private nextTransferSeqId = 1;
+  private transferIdToSeqId = new Map<string, number>();
 
   /**
    * Record a queue command. Pass the entryId returned by queueItem so cancel/reorder
@@ -457,19 +521,59 @@ export class CommandHistory {
     this.commands.push(['xa']);
   }
 
+  recordTransfer(input: PlanetTransferInput, transferId: string) {
+    const shipCode = TRANSPORT_SHIP_TO_CODE[input.shipId];
+    const seqId = this.nextTransferSeqId++;
+    this.transferIdToSeqId.set(transferId, seqId);
+    const cargo = normalizeTransportCargo(input.cargo);
+    this.commands.push([
+      'tr',
+      input.sourcePlanetIndex,
+      input.destPlanetIndex,
+      shipCode,
+      input.shipCount,
+      input.departureTurn,
+      input.travelTicks,
+      cargo.metal,
+      cargo.mineral,
+      cargo.food,
+      cargo.energy,
+      cargo.workers,
+      cargo.soldiers,
+      cargo.scientists,
+    ]);
+  }
+
+  recordCancelTransfer(transferId: string) {
+    const seqId = this.transferIdToSeqId.get(transferId);
+    if (seqId === undefined) {
+      console.warn(`[CommandHistory] CancelTransfer: unknown transferId ${transferId}`);
+      return;
+    }
+    this.commands.push(['ct', seqId]);
+  }
+
   getCommands(): V2CommandType[] {
     return [...this.commands];
   }
 
   /** Marks the current history so a declined change can be rolled back with restore(). */
   checkpoint(): CommandHistoryCheckpoint {
-    return { length: this.commands.length, nextSeqId: this.nextSeqId, entryIdToSeqId: new Map(this.entryIdToSeqId) };
+    return {
+      length: this.commands.length,
+      nextSeqId: this.nextSeqId,
+      entryIdToSeqId: new Map(this.entryIdToSeqId),
+      nextTransferSeqId: this.nextTransferSeqId,
+      transferIdToSeqId: new Map(this.transferIdToSeqId),
+    };
   }
 
   restore(checkpoint: CommandHistoryCheckpoint): void {
     this.commands = this.commands.slice(0, checkpoint.length);
     this.nextSeqId = checkpoint.nextSeqId;
     this.entryIdToSeqId = new Map(checkpoint.entryIdToSeqId);
+    this.nextTransferSeqId = checkpoint.nextTransferSeqId;
+    this.transferIdToSeqId = new Map(checkpoint.transferIdToSeqId);
   }
 
   /**
@@ -485,6 +589,8 @@ export class CommandHistory {
     this.commands = [];
     this.nextSeqId = 1;
     this.entryIdToSeqId.clear();
+    this.nextTransferSeqId = 1;
+    this.transferIdToSeqId.clear();
 
     for (const cmd of cmds) {
       if (cmd[0] === 'q') {
@@ -510,6 +616,10 @@ export class CommandHistory {
         const seqId = this.nextSeqId++;
         this.entryIdToSeqId.set(`__s${seqId}`, seqId);
         this.commands.push(cmd as V2CommandType);
+      } else if (cmd[0] === 'tr') {
+        const transferSeqId = this.nextTransferSeqId++;
+        this.transferIdToSeqId.set(`__tr${transferSeqId}`, transferSeqId);
+        this.commands.push(cmd as V2CommandType);
       } else {
         // Keep all other commands as-is (they are version-normalised during replay)
         this.commands.push(cmd as V2CommandType);
@@ -521,6 +631,8 @@ export class CommandHistory {
     this.commands = [];
     this.nextSeqId = 1;
     this.entryIdToSeqId.clear();
+    this.nextTransferSeqId = 1;
+    this.transferIdToSeqId.clear();
   }
 }
 
@@ -617,6 +729,9 @@ const COMMAND_TAG: Record<string, number> = {
   x: 9,
   w: 10,
   sf: 11,
+  dp: 12,
+  tr: 13,
+  ct: 14,
 };
 
 const COMMAND_BY_TAG: Record<number, V2CommandType[0]> = {
@@ -632,6 +747,9 @@ const COMMAND_BY_TAG: Record<number, V2CommandType[0]> = {
   9: 'x',
   10: 'w',
   11: 'sf',
+  12: 'dp',
+  13: 'tr',
+  14: 'ct',
 };
 
 const LANE_TO_BINARY: Record<string, number> = {
@@ -679,6 +797,7 @@ const MAX_BINARY_STRING_BYTES = 2048;
 const MAX_COMPACT_LANE_ENTRIES = 20000;
 const MAX_COMPACT_QUANTITY = 1_000_000_000;
 const MAX_COMPACT_WAIT_TURNS = 1_000_000;
+const MAX_COMPACT_TRANSFERS = 500;
 const COMPACT_ENTRY_IS_WAIT = 1 << 0;
 const COMPACT_ENTRY_HAS_QTY = 1 << 1;
 const COMPACT_ENTRY_ALLOW_SHORTFALL = 1 << 2; // only set when true, so ordinary links are unchanged
@@ -696,6 +815,7 @@ interface CompactSharePlan {
   planets: V2CompactPlanetConfig[];
   research: CompactLanePlan;
   planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>;
+  transfers?: PlanetTransferInput[];
   share?: V2ShareMetadata;
 }
 
@@ -778,8 +898,21 @@ function extractCompactSharePlan(
     };
   });
 
+  const transfers: PlanetTransferInput[] = (gameState.transfers ?? []).map((t) => ({
+    sourcePlanetIndex: t.sourcePlanetIndex,
+    destPlanetIndex: t.destPlanetIndex,
+    shipId: t.shipId,
+    shipCount: t.shipCount,
+    departureTurn: t.departureTurn,
+    travelTicks: t.travelTicks,
+    cargo: normalizeTransportCargo(t.cargo),
+  }));
+
   const share = compactShareMetadata(shareMetadata);
-  return share ? { planets, research, planetLanes, share } : { planets, research, planetLanes };
+  const plan: CompactSharePlan = { planets, research, planetLanes };
+  if (transfers.length > 0) plan.transfers = transfers;
+  if (share) plan.share = share;
+  return plan;
 }
 
 function extractCompactEntries(items: Array<{ itemId: string; quantity: number; turnsRemaining: number; status?: string; queuedTurn?: number; startTurn?: number; completionTurn?: number; eta?: number | null; isWait?: boolean; isAutoWait?: boolean; allowShortfall?: boolean }>): CompactLanePlan {
@@ -832,6 +965,10 @@ function encodeCompactSharePlan(plan: CompactSharePlan): string {
     COMPACT_PLAN_LANES.forEach((laneId) => writeCompactLanePlan(writer, planet[laneId]));
   });
   writeBinaryShare(writer, plan.share);
+  if (plan.transfers && plan.transfers.length > 0) {
+    writer.writeVarint(plan.transfers.length);
+    plan.transfers.forEach((transfer) => writeBinaryTransferPayload(writer, transfer));
+  }
   return `${COMPACT_SHARE_PREFIX}${bytesToBase64Url(writer.toUint8Array())}`;
 }
 
@@ -859,13 +996,19 @@ function decodeCompactShareSnapshot(encoded: string): GameSnapshot | null {
       };
     });
     const share = readBinaryShare(reader);
+    let transfers: PlanetTransferInput[] = [];
+    if (!reader.done()) {
+      const transferCount = reader.readVarint();
+      if (transferCount > MAX_COMPACT_TRANSFERS) throw new Error(`Too many compact transfers: ${transferCount}`);
+      transfers = Array.from({ length: transferCount }, () => readBinaryTransferPayload(reader));
+    }
 
     if (!reader.done()) {
       console.warn('[URL State] Compact share has trailing bytes');
       return null;
     }
 
-    const cmds = compactPlanToCommands(planets, research, planetLanes);
+    const cmds = compactPlanToCommands(planets, research, planetLanes, transfers);
     const snapshot: GameSnapshot = {
       v: STATE_VERSION_V4,
       planets,
@@ -929,17 +1072,40 @@ function readCompactLanePlan(reader: BinaryReader): CompactLanePlan {
 function compactPlanToCommands(
   planets: V2CompactPlanetConfig[],
   research: CompactLanePlan,
-  planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>
+  planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>,
+  transfers: PlanetTransferInput[] = []
 ): V2CommandType[] {
   const cmds: V2CommandType[] = [];
   appendCompactResearchCommands(cmds, research);
+  if (planetLanes[0]) {
+    COMPACT_PLAN_LANES.forEach((laneId) => appendCompactLaneCommands(cmds, 0, laneId, planetLanes[0][laneId]));
+  }
   for (let i = 1; i < planets.length; i++) {
     cmds.push(['p', planets[i]]);
+    if (planetLanes[i]) {
+      COMPACT_PLAN_LANES.forEach((laneId) => appendCompactLaneCommands(cmds, i, laneId, planetLanes[i][laneId]));
+    }
   }
-
-  planetLanes.forEach((lanes, planetIdx) => {
-    COMPACT_PLAN_LANES.forEach((laneId) => appendCompactLaneCommands(cmds, planetIdx, laneId, lanes[laneId]));
-  });
+  const orderedTransfers = [...transfers].sort((a, b) => a.departureTurn - b.departureTurn);
+  for (const transfer of orderedTransfers) {
+    const cargo = normalizeTransportCargo(transfer.cargo);
+    cmds.push([
+      'tr',
+      transfer.sourcePlanetIndex,
+      transfer.destPlanetIndex,
+      TRANSPORT_SHIP_TO_CODE[transfer.shipId],
+      transfer.shipCount,
+      transfer.departureTurn,
+      transfer.travelTicks,
+      cargo.metal,
+      cargo.mineral,
+      cargo.food,
+      cargo.energy,
+      cargo.workers,
+      cargo.soldiers,
+      cargo.scientists,
+    ]);
+  }
   return cmds;
 }
 
@@ -996,7 +1162,13 @@ function writeBinaryPlanetConfig(writer: BinaryWriter, compact: V2CompactPlanetC
   }
   if (compact.p !== undefined) writer.writeVarint(compact.p);
   if (compact.b !== undefined) compact.b.forEach((value) => writer.writeVarint(value));
-  if (compact.tc !== undefined) writer.writeVarint(compact.tc);
+  if (compact.tc !== undefined) {
+    writer.writeVarint(compact.tc);
+    if (compact.tc === EXPANSION_CODE_INVASION) {
+      writer.writeVarint(compact.tt ?? DEFAULT_TRAVEL_TICKS);
+      writer.writeVarint(compact.sc ?? 1);
+    }
+  }
   if (compact.o !== undefined) writer.writeVarint(compact.o);
   if (compact.d !== undefined) writer.writeVarint(compact.d);
 }
@@ -1021,11 +1193,53 @@ function readBinaryPlanetConfig(reader: BinaryReader): V2CompactPlanetConfig {
   if (flags & PLANET_HAS_STARTING_STRUCTURES) {
     compact.b = [reader.readVarint(), reader.readVarint(), reader.readVarint(), reader.readVarint()];
   }
-  if (flags & PLANET_HAS_EXPANSION_TRAVEL) compact.tc = reader.readVarint();
+  if (flags & PLANET_HAS_EXPANSION_TRAVEL) {
+    compact.tc = reader.readVarint();
+    if (compact.tc === EXPANSION_CODE_INVASION) {
+      compact.tt = reader.readVarint();
+      compact.sc = reader.readVarint();
+    }
+  }
   if (flags & PLANET_HAS_EXPANSION_SOURCE) compact.o = reader.readVarint();
   if (flags & PLANET_HAS_EXPANSION_DEPARTURE) compact.d = reader.readVarint();
 
   return compact;
+}
+
+function writeBinaryTransferPayload(writer: BinaryWriter, transfer: PlanetTransferInput): void {
+  writer.writeVarint(transfer.sourcePlanetIndex);
+  writer.writeVarint(transfer.destPlanetIndex);
+  writer.writeByte(TRANSPORT_SHIP_TO_CODE[transfer.shipId]);
+  writer.writeVarint(transfer.shipCount);
+  writer.writeVarint(transfer.departureTurn);
+  writer.writeVarint(transfer.travelTicks);
+  const cargo = normalizeTransportCargo(transfer.cargo);
+  let mask = 0;
+  TRANSPORT_CARGO_KEYS.forEach((key, idx) => {
+    if (cargo[key] > 0) mask |= 1 << idx;
+  });
+  writer.writeByte(mask);
+  TRANSPORT_CARGO_KEYS.forEach((key, idx) => {
+    if (mask & (1 << idx)) writer.writeVarint(cargo[key]);
+  });
+}
+
+function readBinaryTransferPayload(reader: BinaryReader): PlanetTransferInput {
+  const sourcePlanetIndex = reader.readVarint();
+  const destPlanetIndex = reader.readVarint();
+  const shipCode = reader.readByte();
+  const shipId = TRANSPORT_SHIP_FROM_CODE[shipCode];
+  if (!shipId) throw new Error(`Unknown transport ship code: ${shipCode}`);
+  const shipCount = reader.readVarint();
+  const departureTurn = reader.readVarint();
+  const travelTicks = reader.readVarint();
+  const mask = reader.readByte();
+  if ((mask & ~0x7f) !== 0) throw new Error(`Unknown transfer cargo mask: ${mask}`);
+  const cargo: TransportCargo = createEmptyTransportCargo();
+  TRANSPORT_CARGO_KEYS.forEach((key, idx) => {
+    if (mask & (1 << idx)) cargo[key] = reader.readVarint();
+  });
+  return { sourcePlanetIndex, destPlanetIndex, shipId, shipCount, departureTurn, travelTicks, cargo };
 }
 
 function writeBinaryCommand(writer: BinaryWriter, command: CommandType): void {
@@ -1081,8 +1295,32 @@ function writeBinaryCommand(writer: BinaryWriter, command: CommandType): void {
       break;
     }
     case 's':
-    case 'x': {
+    case 'x':
+    case 'dp':
+    case 'ct': {
       writer.writeVarint(command[1] as number);
+      break;
+    }
+    case 'tr': {
+      const shipId = TRANSPORT_SHIP_FROM_CODE[command[3] as number];
+      if (!shipId) throw new Error(`Unknown transport ship code: ${command[3]}`);
+      writeBinaryTransferPayload(writer, {
+        sourcePlanetIndex: command[1] as number,
+        destPlanetIndex: command[2] as number,
+        shipId,
+        shipCount: command[4] as number,
+        departureTurn: command[5] as number,
+        travelTicks: command[6] as number,
+        cargo: {
+          metal: command[7] as number,
+          mineral: command[8] as number,
+          food: command[9] as number,
+          energy: command[10] as number,
+          workers: command[11] as number,
+          soldiers: command[12] as number,
+          scientists: command[13] as number,
+        },
+      });
       break;
     }
     case 'qr': {
@@ -1133,6 +1371,29 @@ function readBinaryCommand(reader: BinaryReader): V2CommandType {
       return ['xa'];
     case 'x':
       return ['x', reader.readVarint()];
+    case 'dp':
+      return ['dp', reader.readVarint()];
+    case 'ct':
+      return ['ct', reader.readVarint()];
+    case 'tr': {
+      const payload = readBinaryTransferPayload(reader);
+      return [
+        'tr',
+        payload.sourcePlanetIndex,
+        payload.destPlanetIndex,
+        TRANSPORT_SHIP_TO_CODE[payload.shipId],
+        payload.shipCount,
+        payload.departureTurn,
+        payload.travelTicks,
+        payload.cargo.metal,
+        payload.cargo.mineral,
+        payload.cargo.food,
+        payload.cargo.energy,
+        payload.cargo.workers,
+        payload.cargo.soldiers,
+        payload.cargo.scientists,
+      ];
+    }
     default:
       throw new Error(`Unsupported binary command type: ${type}`);
   }
@@ -1461,6 +1722,8 @@ export function replayCommands(
   let seqCounter = 0;
   // maps seqId → deterministic entry ID used on replay
   const seqToEntryId = new Map<number, string>();
+  let transferSeqCounter = 0;
+  const transferSeqToId = new Map<number, string>();
 
   // Per-planet batch management: open a batch on first queue command for each planet,
   // flush it before any repackQueue call (r commands), close all at the end.
@@ -1633,11 +1896,54 @@ export function replayCommands(
         }
 
         case 'p': {
+          // Flush batches so source planets reflect queued ships/soldiers before expansion checks
+          flushAllBatches();
           const rawConfig = cmd[1] as V1CompactPlanetConfig | V2CompactPlanetConfig;
           const config = 't' in rawConfig
             ? expandPlanetConfigV1(rawConfig as V1CompactPlanetConfig)
             : expandPlanetConfigV2(rawConfig as V2CompactPlanetConfig);
           gameState = addPlanet(gameState, config);
+          break;
+        }
+
+        case 'tr': {
+          flushAllBatches();
+          transferSeqCounter++;
+          const transferId = `__tr${transferSeqCounter}`;
+          transferSeqToId.set(transferSeqCounter, transferId);
+          const shipId = TRANSPORT_SHIP_FROM_CODE[cmd[3] as number];
+          if (!shipId) break;
+          const transferRes = addTransfer(
+            gameState,
+            {
+              sourcePlanetIndex: cmd[1] as number,
+              destPlanetIndex: cmd[2] as number,
+              shipId,
+              shipCount: cmd[4] as number,
+              departureTurn: cmd[5] as number,
+              travelTicks: cmd[6] as number,
+              cargo: {
+                metal: cmd[7] as number,
+                mineral: cmd[8] as number,
+                food: cmd[9] as number,
+                energy: cmd[10] as number,
+                workers: cmd[11] as number,
+                soldiers: cmd[12] as number,
+                scientists: cmd[13] as number,
+              },
+            },
+            transferId
+          );
+          gameState = transferRes.gameState;
+          break;
+        }
+
+        case 'ct': {
+          flushAllBatches();
+          const transferId = transferSeqToId.get(cmd[1] as number);
+          if (transferId) {
+            gameState = removeTransfer(gameState, transferId);
+          }
           break;
         }
 

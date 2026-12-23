@@ -11,16 +11,20 @@ import { GameController } from "../lib/game/commands";
 import {
   createInitialGameState,
   addPlanet,
+  addTransfer,
   updatePlanetConfig,
   removePlanet,
+  removeTransfer,
   canRemovePlanet,
   resetToHomeworld,
   switchPlanet,
   planPlanetExpansion,
   getLocalResearchGateForItem,
   refreshLocalResearchGates,
+  type ExpansionMethod,
   type GameState,
   type ExtendedPlanetState,
+  type PlanetTransferInput,
 } from "../lib/game/gameState";
 import {
   getPlanetSummary,
@@ -86,7 +90,7 @@ import {
 
 // UI Components
 import { HorizontalTimeline } from "../components/HorizontalTimeline";
-import { PlanetDashboard } from "../components/PlanetDashboard";
+import { PlanetDashboard, type PlanetTransferDisplay } from "../components/PlanetDashboard";
 import { TabbedLaneDisplay } from "../components/QueueDisplay/TabbedLaneDisplay";
 import { TabbedItemGrid } from "../components/LaneBoard/TabbedItemGrid";
 import { WarningsPanel } from "../components/WarningsPanel";
@@ -94,13 +98,18 @@ import { ExportModal } from "../components/ExportModal";
 import { PlanetTabs } from "../components/PlanetTabs";
 import {
   AddPlanetModal,
-  type BestExpansionSource,
+  type LaunchSourceInfo,
   type PlanetConfig,
 } from "../components/AddPlanetModal";
+import {
+  TransportModal,
+  type TransportDestinationOption,
+  type TransportSourceInfo,
+} from "../components/TransportModal";
 import { LaneTabs } from "../components/LaneTabs";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ALL_LANES, LANE_CONFIG } from "../lib/constants/lanes";
-import { formatScore } from "@/components/ui/resources";
+import { formatScore, formatWithK } from "@/components/ui/resources";
 import { Bug, Link2, ListOrdered, ListPlus, ListTree, RotateCcw, Save, Upload } from "lucide-react";
 import { DependencyWarningModal } from "../components/DependencyWarningModal";
 import { PlanCheckDialog, type PlanCheckAction } from "../components/PlanCheckDialog";
@@ -122,11 +131,13 @@ import {
   type AutosaveTimer,
 } from "./restoreState";
 import type { MultiPlanetExportData } from "../lib/export/formatters";
+import { DEFAULT_TRAVEL_TICKS } from "../lib/constants/travel";
 import {
-  DEFAULT_EXPANSION_TRAVEL_CHOICE,
-  type ExpansionTravelChoice,
-  getExpansionTravelTime,
-} from "../lib/constants/travel";
+  TRANSPORT_CARGO_KEYS,
+  type TransportCargo,
+  type TransportCargoKey,
+  type TransportShipId,
+} from "../lib/constants/transport";
 
 // Persistence
 import {
@@ -211,50 +222,25 @@ function withPlanetMetadata(
   } as ExtendedPlanetState;
 }
 
-// Scan all planets to find the earliest possible outpost-ship arrival at a new planet.
-// HW uses 26T galaxy_to_galaxy travel; non-HW planets use 16T inside_galaxy travel.
-// Reservation rule lives in gameState.ts (no ships reserved); keep this scanner in sync.
-function getBestExpansionSource(
-  gameState: GameState,
-  upToTurn: number = 200,
-): BestExpansionSource | null {
-  const planetEntries = Array.from(gameState.planets.entries());
-  let best: BestExpansionSource | null = null;
+const CARGO_SHORT_LABEL: Record<TransportCargoKey, string> = {
+  metal: "M",
+  mineral: "Min",
+  food: "F",
+  energy: "E",
+  workers: "W",
+  soldiers: "Sol",
+  scientists: "Sci",
+};
 
-  for (let idx = 0; idx < planetEntries.length; idx++) {
-    const [, planet] = planetEntries[idx];
-    const isHomeworld = planet.id === 'planet-1';
-    const reserved = 0;
-    const travelChoice: ExpansionTravelChoice = isHomeworld
-      ? 'galaxy_to_galaxy'
-      : 'inside_galaxy';
-    const travelTime = getExpansionTravelTime(travelChoice);
-
-    const startTurn = planet.startTurn ?? 1;
-    const endTurn = Math.min(upToTurn, planet.timeline
-      ? planet.startTurn + planet.timeline.getTotalTurns() - 1
-      : upToTurn);
-
-    let departureTurn: number | null = null;
-    for (let t = startTurn; t <= endTurn; t++) {
-      const s = planet.timeline?.getStateAtTurn(t) ?? planet;
-      if ((s?.completedCounts?.outpost_ship ?? 0) > reserved) {
-        departureTurn = t;
-        break;
-      }
-    }
-    if (departureTurn === null) continue;
-
-    const arrival = departureTurn + travelTime;
-    const bestArrival = best
-      ? best.departureTurn + getExpansionTravelTime(best.travelChoice)
-      : Infinity;
-    if (arrival < bestArrival) {
-      best = { departureTurn, sourcePlanetIdx: idx, travelChoice };
+function formatTransferCargoSummary(cargo: TransportCargo): string {
+  const parts: string[] = [];
+  for (const key of TRANSPORT_CARGO_KEYS) {
+    const amount = cargo[key];
+    if (amount > 0) {
+      parts.push(`${formatWithK(amount)} ${CARGO_SHORT_LABEL[key]}`);
     }
   }
-
-  return best;
+  return parts.join(", ");
 }
 
 /**
@@ -419,6 +405,8 @@ export default function Home() {
   }, [restoreShareSnapshot]);
 
   const [showAddPlanetModal, setShowAddPlanetModal] = useState(false);
+  const [expansionMethod, setExpansionMethod] = useState<ExpansionMethod>("outpost");
+  const [transportShipId, setTransportShipId] = useState<TransportShipId | null>(null);
   const [planetModalTurn, setPlanetModalTurn] = useState(1);
   const [editingPlanetId, setEditingPlanetId] = useState<string | null>(null);
   const [planetActionsId, setPlanetActionsId] = useState<string | null>(null);
@@ -707,12 +695,88 @@ export default function Home() {
     return getPlanetLimitAtTurn(gameState, currentPlanet.startTurn);
   }, [gameState, currentPlanet]);
 
-  // Expensive scan (all planets × timeline) — only recompute when the planet
-  // set changes, not on every keystroke/slider tick.
-  const expansionSource = useMemo(
-    () => getBestExpansionSource(gameState),
-    [gameState],
+  const addPlanetBlockReason = useMemo(() => {
+    const nextPlanetNumber = gameState.planets.size + 1;
+    if (nextPlanetNumber <= STARTING_PLANET_LIMIT) return null;
+    const earliest = getEarliestPlanetStartTurn(gameState, nextPlanetNumber, viewTurn);
+    if (earliest !== null) return null;
+    return `Planet limit ${nextPlanetNumber} is not unlocked or scheduled in the research queue.`;
+  }, [gameState, viewTurn]);
+
+  const currentPlanetIndex = useMemo(
+    () => getPlanetIndex(gameState, currentPlanetId),
+    [gameState, currentPlanetId],
   );
+
+  const currentLaunchSource = useMemo<LaunchSourceInfo | undefined>(() => {
+    if (!currentPlanet || currentPlanetIndex < 0) return undefined;
+    return {
+      planetIndex: currentPlanetIndex,
+      planetName: currentPlanet.name,
+      departureTurn: planetModalTurn,
+      availableSoldiers: Math.floor(currentState?.population.soldiers ?? 0),
+    };
+  }, [currentPlanet, currentPlanetIndex, planetModalTurn, currentState]);
+
+  const currentTransportSource = useMemo<TransportSourceInfo | null>(() => {
+    if (!currentPlanet || !currentState || !transportShipId || currentPlanetIndex < 0) return null;
+    return {
+      index: currentPlanetIndex,
+      name: currentPlanet.name,
+      departureTurn: viewTurn,
+      availableShips: currentState.completedCounts[transportShipId] ?? 0,
+      stocks: {
+        metal: currentState.stocks.metal,
+        mineral: currentState.stocks.mineral,
+        food: currentState.stocks.food,
+        energy: currentState.stocks.energy,
+      },
+      workersIdle: currentState.population.workersIdle,
+      soldiers: currentState.population.soldiers,
+      scientists: currentState.population.scientists,
+    };
+  }, [currentPlanet, currentState, transportShipId, currentPlanetIndex, viewTurn]);
+
+  const transportDestinations = useMemo<TransportDestinationOption[]>(() => {
+    const list: TransportDestinationOption[] = [];
+    const planetsArr = Array.from(gameState.planets.values());
+    for (let idx = 0; idx < planetsArr.length; idx++) {
+      if (idx === currentPlanetIndex) continue;
+      const p = planetsArr[idx];
+      list.push({
+        index: idx,
+        label: `P${idx + 1}`,
+        name: p.name,
+        startTurn: p.startTurn,
+      });
+    }
+    return list;
+  }, [gameState.planets, currentPlanetIndex]);
+
+  const currentPlanetTransfers = useMemo<PlanetTransferDisplay[]>(() => {
+    if (currentPlanetIndex < 0 || gameState.transfers.length === 0) return [];
+    const planetsArr = Array.from(gameState.planets.values());
+    const items: PlanetTransferDisplay[] = [];
+    for (const tr of gameState.transfers) {
+      if (tr.sourcePlanetIndex !== currentPlanetIndex && tr.destPlanetIndex !== currentPlanetIndex) {
+        continue;
+      }
+      const direction: "out" | "in" = tr.sourcePlanetIndex === currentPlanetIndex ? "out" : "in";
+      const peerIdx = direction === "out" ? tr.destPlanetIndex : tr.sourcePlanetIndex;
+      const peer = planetsArr[peerIdx];
+      items.push({
+        id: tr.id,
+        direction,
+        peerName: peer ? `P${peerIdx + 1} ${peer.name}` : `P${peerIdx + 1}`,
+        shipName: getDefs()[tr.shipId]?.name ?? tr.shipId,
+        shipCount: tr.shipCount,
+        departureTurn: tr.departureTurn,
+        arrivalTurn: tr.departureTurn + tr.travelTicks,
+        cargoSummary: formatTransferCargoSummary(tr.cargo),
+      });
+    }
+    return items.sort((a, b) => a.departureTurn - b.departureTurn);
+  }, [gameState.transfers, gameState.planets, currentPlanetIndex]);
   const planetUnavailableReason = useMemo(() => {
     if (!currentPlanet) return "No planet selected.";
     if (currentPlanetNumber > STARTING_PLANET_LIMIT && currentPlanetNumber > planetLimitAtStart) {
@@ -1353,30 +1417,66 @@ export default function Home() {
     [gameState],
   );
 
-  const handleAddPlanet = useCallback(() => {
-    setError(null);
-    const nextPlanetNumber = gameState.planets.size + 1;
-    if (nextPlanetNumber <= 4) {
+  const handleStartExpansion = useCallback(
+    (method: ExpansionMethod) => {
+      setError(null);
+      if (addPlanetBlockReason) {
+        setError(addPlanetBlockReason);
+        return;
+      }
       setEditingPlanetId(null);
+      setExpansionMethod(method);
       setPlanetModalTurn(viewTurn);
       setShowAddPlanetModal(true);
-      return;
-    }
-    const earliestTurn = getEarliestPlanetStartTurn(
-      gameState,
-      nextPlanetNumber,
-      viewTurn,
-    );
-    if (earliestTurn === null) {
-      setError(
-        `Planet limit ${nextPlanetNumber} is not unlocked or scheduled in the research queue.`,
-      );
-      return;
-    }
-    setEditingPlanetId(null);
-    setPlanetModalTurn(Math.max(viewTurn, earliestTurn));
-    setShowAddPlanetModal(true);
-  }, [gameState, viewTurn]);
+    },
+    [addPlanetBlockReason, viewTurn],
+  );
+
+  const handleColonizeFromStockpile = useCallback(
+    () => handleStartExpansion("outpost"),
+    [handleStartExpansion],
+  );
+
+  const handleInvadeFromStockpile = useCallback(
+    () => handleStartExpansion("invasion"),
+    [handleStartExpansion],
+  );
+
+  const handleOpenTransport = useCallback((shipId: TransportShipId) => {
+    setError(null);
+    setTransportShipId(shipId);
+  }, []);
+
+  const handleCreateTransfer = useCallback(
+    (input: PlanetTransferInput) => {
+      try {
+        setError(null);
+        const { gameState: nextState, transferId } = addTransfer(gameState, input);
+        commandHistory.recordTransfer(input, transferId);
+        setGameState(nextState);
+        setTransportShipId(null);
+        return true;
+      } catch (e) {
+        setError((e as Error).message || "Failed to schedule transport");
+        return false;
+      }
+    },
+    [gameState, commandHistory],
+  );
+
+  const handleCancelTransfer = useCallback(
+    (transferId: string) => {
+      try {
+        setError(null);
+        const nextState = removeTransfer(gameState, transferId);
+        commandHistory.recordCancelTransfer(transferId);
+        setGameState(nextState);
+      } catch (e) {
+        setError((e as Error).message || "Failed to cancel transport");
+      }
+    },
+    [gameState, commandHistory],
+  );
 
   const handleEditPlanet = useCallback(
     (planetId: string) => {
@@ -1435,7 +1535,7 @@ export default function Home() {
         }
         const nextPlanetNumber = gameState.planets.size + 1;
         let adjustedConfig = config;
-        if (nextPlanetNumber > 4) {
+        if (nextPlanetNumber > STARTING_PLANET_LIMIT) {
           const earliestTurn = getEarliestPlanetStartTurn(
             gameState,
             nextPlanetNumber,
@@ -1446,18 +1546,21 @@ export default function Home() {
               ? { ...config, startTurn: earliestTurn }
               : config;
         }
-        // Use the best source from the modal's computed expansion source if available
         const expansionBase = adjustedConfig.expansion ?? {
-          travelChoice: DEFAULT_EXPANSION_TRAVEL_CHOICE,
+          method: expansionMethod,
+          travelTicks: DEFAULT_TRAVEL_TICKS,
+          sourcePlanetIndex: currentPlanetIndex >= 0 ? currentPlanetIndex : undefined,
+          departureTurn: planetModalTurn,
         };
-        adjustedConfig = planPlanetExpansion(
+        const planned = planPlanetExpansion(
           gameState,
           {
             ...adjustedConfig,
             expansion: expansionBase,
           },
           currentPlanetId,
-        ).config;
+        );
+        adjustedConfig = planned.config;
         const newGameState = addPlanet(gameState, adjustedConfig);
 
         const newPlanetId = `planet-${newGameState.nextPlanetId - 1}`;
@@ -1473,7 +1576,7 @@ export default function Home() {
         return false;
       }
     },
-    [gameState, editingPlanetId, commandHistory, currentPlanetId],
+    [gameState, editingPlanetId, commandHistory, currentPlanetId, expansionMethod, currentPlanetIndex, planetModalTurn],
   );
 
   // Command handlers
@@ -2820,7 +2923,6 @@ export default function Home() {
                 planets={gameState.planets}
                 currentPlanetId={gameState.currentPlanetId}
                 onPlanetSwitch={handlePlanetSwitch}
-                onAddPlanet={handleAddPlanet}
                 onEditPlanet={handleEditPlanet}
                 maxPlanets={effectivePlanetLimit}
               />
@@ -2877,6 +2979,13 @@ export default function Home() {
                   stocksEstimated={currentState?.activationUsedProjectedProduction === true}
                   onDemolish={handleDemolish}
                   demolishableIds={demolishableIds}
+                  onColonize={handleColonizeFromStockpile}
+                  onInvade={handleInvadeFromStockpile}
+                  onTransport={handleOpenTransport}
+                  addPlanetBlockReason={addPlanetBlockReason}
+                  canTransport={gameState.planets.size >= 2}
+                  transfers={currentPlanetTransfers}
+                  onCancelTransfer={handleCancelTransfer}
                 />
               ) : (
                 <div className="callout border-l-caution items-center justify-between gap-4 max-md:flex-col max-md:items-start">
@@ -2904,7 +3013,7 @@ export default function Home() {
                     <h2 className="panel-title mb-2">Queue unavailable</h2>
                     <p className="text-sm text-ink-2">
                       Move to a turn where this planet exists before adding planet-local queue items. Planet tabs, turn
-                      navigation, global research, and Add planet remain available.
+                      navigation, and global research remain available.
                     </p>
                   </section>
                 </>
@@ -2974,7 +3083,7 @@ export default function Home() {
 
         <footer className="mt-auto border-t border-filament/70">
           <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4 px-4 py-4 text-xs text-ink-3 md:px-6">
-            <span>v0.2.100</span>
+            <span>v0.2.101</span>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -3089,6 +3198,7 @@ export default function Home() {
             planetName={planet.name}
             planetLabel={`P${idx + 1}`}
             blockReason={canRemovePlanet(gameState, planet.id)}
+            expansionMethod={planet.expansion?.method}
             onModify={() => handleOpenModifyPlanet(planet.id)}
             onDelete={() => handleDeletePlanet(planet.id)}
             onClose={() => setPlanetActionsId(null)}
@@ -3107,8 +3217,22 @@ export default function Home() {
         currentTurn={planetModalTurn}
         mode={editingPlanetId ? "edit" : "add"}
         initialConfig={editingPlanetConfig}
-        expansionSource={editingPlanetId ? undefined : expansionSource ?? undefined}
+        expansionMethod={expansionMethod}
+        launchSource={editingPlanetId ? undefined : currentLaunchSource}
       />
+
+      {/* Transport Modal — Load and unload Freighter / Merchant / Trader cargo */}
+      {transportShipId && currentTransportSource && transportDestinations.length > 0 && (
+        <TransportModal
+          isOpen={true}
+          onClose={() => setTransportShipId(null)}
+          onSubmit={handleCreateTransfer}
+          shipId={transportShipId}
+          shipName={defs[transportShipId]?.name ?? transportShipId}
+          source={currentTransportSource}
+          destinations={transportDestinations}
+        />
+      )}
 
       {/* Saves Modal — IndexedDB-backed named saves, auto-save history, and JSON import */}
       <SavesModal

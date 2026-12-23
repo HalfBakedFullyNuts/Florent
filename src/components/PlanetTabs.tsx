@@ -1,14 +1,13 @@
 "use client";
 
 import React from 'react';
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import type { ExtendedPlanetState } from '../lib/game/gameState';
 
 interface PlanetTabsProps {
   planets: Map<string, ExtendedPlanetState>;
   currentPlanetId: string;
   onPlanetSwitch: (planetId: string) => void;
-  onAddPlanet: () => void;
   onEditPlanet?: (planetId: string) => void;
   maxPlanets: number;
 }
@@ -16,14 +15,13 @@ interface PlanetTabsProps {
 const HOMEWORLD_ID = 'planet-1';
 
 /**
- * PlanetTabs - one tab per planet plus "Add planet". Clicking the active colony tab
- * opens its settings (the homeworld has none).
+ * PlanetTabs - one tab per planet plus a planet-limit counter.
+ * Claiming new planets starts from Outpost Ship or Invasion Ship in the Ships panel.
  */
 function PlanetTabsInner({
   planets,
   currentPlanetId,
   onPlanetSwitch,
-  onAddPlanet,
   onEditPlanet,
   maxPlanets,
 }: PlanetTabsProps) {
@@ -65,15 +63,12 @@ function PlanetTabsInner({
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={onAddPlanet}
-        className="btn btn-ghost border border-dashed border-filament"
+      <span
+        className="chip text-xs font-semibold text-ink-2"
+        title="Click Outpost Ship or Invasion Ship in the Ships panel to claim a new planet"
       >
-        <Plus aria-hidden="true" />
-        Add planet
-        <span className="text-xs font-semibold text-ink-3">{planets.size}/{maxPlanets}</span>
-      </button>
+        Planets {planets.size}/{maxPlanets}
+      </span>
     </div>
   );
 }
