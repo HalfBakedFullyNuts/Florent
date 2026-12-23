@@ -12,6 +12,7 @@ import {
   Rocket,
   Save,
   Sparkles,
+  Swords,
   Users,
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -28,11 +29,11 @@ import {
   normalizePlanetStarting,
 } from '../lib/constants/planet';
 import {
-  DEFAULT_EXPANSION_TRAVEL_CHOICE,
-  EXPANSION_TRAVEL_CHOICES,
+  DEFAULT_TRAVEL_TICKS,
+  MIN_TRAVEL_TICKS,
   type ExpansionTravelChoice,
-  getExpansionTravelTime,
 } from '../lib/constants/travel';
+import type { ExpansionMethod } from '../lib/game/gameState';
 
 const STARTING_STRUCTURE_FIELDS: Array<{
   id: keyof PlanetStartingSettings['structures'];
@@ -58,10 +59,21 @@ const RESOURCE_TEXT: Record<string, string> = {
 type AbundanceState = PlanetConfig['abundance'];
 type SpaceState = PlanetConfig['space'];
 
-export interface BestExpansionSource {
+const INVADED_PLANET_STARTING: PlanetStartingSettings = {
+  workersTotal: 0,
+  structures: {
+    metal_mine: 0,
+    mineral_extractor: 0,
+    farm: 0,
+    solar_generator: 0,
+  },
+};
+
+export interface LaunchSourceInfo {
+  planetIndex: number;
+  planetName: string;
   departureTurn: number;
-  sourcePlanetIdx: number;
-  travelChoice: ExpansionTravelChoice;
+  availableSoldiers: number;
 }
 
 interface AddPlanetModalProps {
@@ -71,8 +83,8 @@ interface AddPlanetModalProps {
   currentTurn: number;
   initialConfig?: PlanetConfig;
   mode?: 'add' | 'edit';
-  /** Best available expansion source across all planets. Omit in edit mode. */
-  expansionSource?: BestExpansionSource;
+  expansionMethod?: ExpansionMethod;
+  launchSource?: LaunchSourceInfo;
 }
 
 export interface PlanetConfig {
@@ -91,14 +103,17 @@ export interface PlanetConfig {
   };
   starting?: PlanetStartingSettings;
   expansion?: {
-    travelChoice: ExpansionTravelChoice;
+    method?: ExpansionMethod;
+    travelChoice?: ExpansionTravelChoice;
+    travelTicks?: number;
     sourcePlanetIndex?: number;
     departureTurn?: number;
+    soldierCost?: number;
   };
 }
 
 /**
- * Modal for adding a new planet with custom configuration
+ * Modal for colonizing, invading, or editing a planet.
  */
 export function AddPlanetModal({
   isOpen,
@@ -107,10 +122,21 @@ export function AddPlanetModal({
   currentTurn,
   initialConfig,
   mode = 'add',
-  expansionSource,
+  expansionMethod = 'outpost',
+  launchSource,
 }: AddPlanetModalProps) {
+  const isInvasion = mode === 'add' && expansionMethod === 'invasion';
+  const defaultStarting = isInvasion ? INVADED_PLANET_STARTING : DEFAULT_ADDED_PLANET_STARTING;
+  const availableSoldiers = Math.max(0, Math.floor(launchSource?.availableSoldiers ?? 0));
+
   const [name, setName] = useState(initialConfig?.name ?? 'Planet');
   const [startTurn, setStartTurn] = useState(initialConfig?.startTurn ?? currentTurn);
+  const [travelTicks, setTravelTicks] = useState<number>(
+    initialConfig?.expansion?.travelTicks ?? DEFAULT_TRAVEL_TICKS
+  );
+  const [soldierCost, setSoldierCost] = useState<number>(
+    initialConfig?.expansion?.soldierCost ?? Math.max(1, Math.min(1000, availableSoldiers || 1))
+  );
   // Explicitly type to avoid readonly literal types
   const [abundance, setAbundance] = useState<{
     metal: number;
@@ -124,18 +150,20 @@ export function AddPlanetModal({
     orbitalCap: number;
   }>({ ...PLANET_PRESETS.HOMEWORLD.space });
   const [starting, setStarting] = useState<PlanetStartingSettings>(() =>
-    normalizePlanetStarting(initialConfig?.starting ?? DEFAULT_ADDED_PLANET_STARTING)
-  );
-  const [travelChoice, setTravelChoice] = useState<ExpansionTravelChoice>(
-    initialConfig?.expansion?.travelChoice ?? expansionSource?.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE
+    normalizePlanetStarting(initialConfig?.starting ?? defaultStarting)
   );
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importText, setImportText] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    const nextStarting = isInvasion ? INVADED_PLANET_STARTING : DEFAULT_ADDED_PLANET_STARTING;
     setName(initialConfig?.name ?? 'Planet');
     setStartTurn(initialConfig?.startTurn ?? currentTurn);
+    setTravelTicks(initialConfig?.expansion?.travelTicks ?? DEFAULT_TRAVEL_TICKS);
+    setSoldierCost(
+      initialConfig?.expansion?.soldierCost ?? Math.max(1, Math.min(1000, availableSoldiers || 1))
+    );
     setAbundance(initialConfig
       ? {
         metal: Math.round(initialConfig.abundance.metal * 100),
@@ -146,15 +174,19 @@ export function AddPlanetModal({
       }
       : { ...PLANET_PRESETS.HOMEWORLD.abundance });
     setSpace(initialConfig ? { ...initialConfig.space } : { ...PLANET_PRESETS.HOMEWORLD.space });
-    setStarting(normalizePlanetStarting(initialConfig?.starting ?? DEFAULT_ADDED_PLANET_STARTING));
-    setTravelChoice(initialConfig?.expansion?.travelChoice ?? expansionSource?.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE);
-  }, [isOpen, currentTurn, initialConfig, expansionSource]);
+    setStarting(normalizePlanetStarting(initialConfig?.starting ?? nextStarting));
+  }, [isOpen, currentTurn, initialConfig, isInvasion, availableSoldiers]);
 
-  const travelDelay = getExpansionTravelTime(travelChoice);
-  const travelBase = expansionSource?.departureTurn ?? currentTurn;
-  const minTravelStart = mode === 'add' ? travelBase + travelDelay : 1;
+  const departureTurn = launchSource?.departureTurn ?? currentTurn;
+  const safeTravelTicks = Number.isFinite(travelTicks) ? Math.floor(travelTicks) : 0;
+  const arrivalTurn = departureTurn + Math.max(MIN_TRAVEL_TICKS, safeTravelTicks);
+  const safeSoldierCost = Number.isFinite(soldierCost) ? Math.floor(soldierCost) : 0;
+  const invalidTravel = mode === 'add' && safeTravelTicks < MIN_TRAVEL_TICKS;
+  const invalidSoldiers = isInvasion && (safeSoldierCost < 1 || safeSoldierCost > availableSoldiers);
+  const canSubmit = !invalidTravel && !invalidSoldiers;
 
   const handleSubmit = useCallback(() => {
+    if (!canSubmit) return;
     // Validate and clamp all abundances before submitting
     const validatedAbundance = validateAllAbundances(abundance);
 
@@ -163,25 +195,45 @@ export function AddPlanetModal({
       Object.entries(validatedAbundance).map(([key, value]) => [key, value / 100])
     );
 
+    const effectiveStartTurn = mode === 'add' ? arrivalTurn : Math.max(1, startTurn);
+    const expansion = mode === 'add'
+      ? {
+          method: expansionMethod,
+          travelTicks: Math.max(MIN_TRAVEL_TICKS, safeTravelTicks),
+          sourcePlanetIndex: launchSource?.planetIndex,
+          departureTurn,
+          ...(isInvasion ? { soldierCost: safeSoldierCost } : {}),
+        }
+      : initialConfig?.expansion;
+
     const added = onAddPlanet({
       name,
-      startTurn: Math.max(startTurn, minTravelStart),
+      startTurn: effectiveStartTurn,
       abundance: abundanceMultipliers as typeof abundance,
       space,
       starting: normalizePlanetStarting(starting),
-      expansion:
-        mode === 'add' || initialConfig?.expansion
-          ? {
-              ...initialConfig?.expansion,
-              travelChoice,
-              // Thread best source planet index so planPlanetExpansion uses the right source
-              sourcePlanetIndex: initialConfig?.expansion?.sourcePlanetIndex
-                ?? expansionSource?.sourcePlanetIdx,
-            }
-          : undefined,
+      expansion,
     });
     if (added !== false) onClose();
-  }, [name, startTurn, minTravelStart, abundance, space, starting, mode, initialConfig, travelChoice, expansionSource, onAddPlanet, onClose]);
+  }, [
+    canSubmit,
+    abundance,
+    mode,
+    arrivalTurn,
+    startTurn,
+    expansionMethod,
+    safeTravelTicks,
+    launchSource,
+    departureTurn,
+    isInvasion,
+    safeSoldierCost,
+    initialConfig,
+    onAddPlanet,
+    name,
+    space,
+    starting,
+    onClose,
+  ]);
 
   const updateAbundance = useCallback((resource: string, value: number) => {
     // Allow free typing - validation happens on blur and submit
@@ -294,41 +346,62 @@ export function AddPlanetModal({
 
   if (!isOpen) return null;
 
+  const modalTitle = mode === 'edit'
+    ? 'Edit planet'
+    : isInvasion
+      ? 'Invade planet'
+      : 'Colonize new planet';
+  const modalDescription = mode === 'edit'
+    ? 'Configure start turn, abundance, space, and the starting colony package.'
+    : isInvasion
+      ? 'Enter travel ticks and soldier cost. Keeps your Invasion Ship; the captured planet starts with 0 workers.'
+      : 'Enter travel ticks until arrival. Consumes 1 Outpost Ship on departure and colonizes automatically on arrival.';
+
   return (
     <Modal
       onClose={onClose}
-      eyebrow="Planet setup"
-      title={mode === 'edit' ? 'Edit planet' : 'Add new planet'}
+      eyebrow={isInvasion ? 'Invasion mission' : 'Planet setup'}
+      title={modalTitle}
       titleId="planet-modal-title"
-      description="Configure start turn, abundance, space, and the starting colony package."
-      icon={<Globe2 className="h-5 w-5" />}
+      description={modalDescription}
+      icon={isInvasion ? <Swords className="h-5 w-5" /> : <Globe2 className="h-5 w-5" />}
       widthClass="max-w-3xl"
       footer={
         <>
           <button type="button" onClick={onClose} className="btn btn-secondary">
             Cancel
           </button>
-          <button type="button" onClick={handleSubmit} className="btn btn-primary">
-            {mode === 'edit' ? <Save aria-hidden="true" /> : <Rocket aria-hidden="true" />}
-            {mode === 'edit' ? 'Save planet' : 'Add planet'}
+          <button type="button" onClick={handleSubmit} disabled={!canSubmit} className="btn btn-primary">
+            {mode === 'edit' ? (
+              <Save aria-hidden="true" />
+            ) : isInvasion ? (
+              <Swords aria-hidden="true" />
+            ) : (
+              <Rocket aria-hidden="true" />
+            )}
+            {mode === 'edit' ? 'Save planet' : isInvasion ? 'Launch invasion' : 'Launch colonization'}
           </button>
         </>
       }
     >
-      <StartTurnSection
-        startTurn={startTurn}
-        minTravelStart={minTravelStart}
-        showAdjustNote={mode === 'add' && startTurn < minTravelStart}
-        onChange={(value) => setStartTurn(Math.max(minTravelStart, value || minTravelStart))}
-      />
-
-      {mode === 'add' && (
-        <TravelSection
-          travelChoice={travelChoice}
-          onSelect={setTravelChoice}
-          minTravelStart={minTravelStart}
-          expansionSource={expansionSource}
-          currentTurn={currentTurn}
+      {mode === 'edit' ? (
+        <StartTurnSection
+          startTurn={startTurn}
+          onChange={(value) => setStartTurn(Math.max(1, value || 1))}
+        />
+      ) : (
+        <MissionTimingSection
+          isInvasion={isInvasion}
+          sourceName={launchSource?.planetName ?? 'Homeworld'}
+          departureTurn={departureTurn}
+          travelTicks={travelTicks}
+          arrivalTurn={arrivalTurn}
+          invalidTravel={invalidTravel}
+          onTravelTicksChange={setTravelTicks}
+          soldierCost={soldierCost}
+          availableSoldiers={availableSoldiers}
+          invalidSoldiers={invalidSoldiers}
+          onSoldierCostChange={setSoldierCost}
         />
       )}
 
@@ -353,6 +426,7 @@ export function AddPlanetModal({
 
       <StartingSection
         starting={starting}
+        isInvasion={isInvasion}
         onWorkersChange={updateStartingWorkers}
         onStructureChange={updateStartingStructure}
         onDuplicateHomeworld={applyHomeworldStarting}
@@ -383,13 +457,9 @@ function SectionHeading({
 
 function StartTurnSection({
   startTurn,
-  minTravelStart,
-  showAdjustNote,
   onChange,
 }: {
   startTurn: number;
-  minTravelStart: number;
-  showAdjustNote: boolean;
   onChange: (value: number) => void;
 }) {
   const inputId = useId();
@@ -401,70 +471,105 @@ function StartTurnSection({
         id={inputId}
         type="number"
         value={startTurn}
-        onChange={(e) => onChange(parseInt(e.target.value))}
+        onChange={(e) => onChange(parseInt(e.target.value, 10))}
         onFocus={(e) => e.target.select()}
         className="field sm:max-w-48"
-        min={minTravelStart}
+        min={1}
       />
-      {showAdjustNote && (
-        <p className="mt-1.5 text-xs text-caution">Will be adjusted to T{minTravelStart} on submit.</p>
-      )}
     </section>
   );
 }
 
-function TravelSection({
-  travelChoice,
-  onSelect,
-  minTravelStart,
-  expansionSource,
-  currentTurn,
+function MissionTimingSection({
+  isInvasion,
+  sourceName,
+  departureTurn,
+  travelTicks,
+  arrivalTurn,
+  invalidTravel,
+  onTravelTicksChange,
+  soldierCost,
+  availableSoldiers,
+  invalidSoldiers,
+  onSoldierCostChange,
 }: {
-  travelChoice: ExpansionTravelChoice;
-  onSelect: (choice: ExpansionTravelChoice) => void;
-  minTravelStart: number;
-  expansionSource?: BestExpansionSource;
-  currentTurn: number;
+  isInvasion: boolean;
+  sourceName: string;
+  departureTurn: number;
+  travelTicks: number;
+  arrivalTurn: number;
+  invalidTravel: boolean;
+  onTravelTicksChange: (value: number) => void;
+  soldierCost: number;
+  availableSoldiers: number;
+  invalidSoldiers: boolean;
+  onSoldierCostChange: (value: number) => void;
 }) {
+  const ticksId = useId();
+  const soldiersId = useId();
   return (
     <section className={SECTION_CLASS}>
-      <SectionHeading icon={<Route className="h-4 w-4" />} title="Travel" />
-      <div className="grid gap-2 sm:grid-cols-3">
-        {(Object.keys(EXPANSION_TRAVEL_CHOICES) as ExpansionTravelChoice[]).map((choice) => {
-          const selected = travelChoice === choice;
-          return (
-            <button
-              key={choice}
-              type="button"
-              onClick={() => onSelect(choice)}
-              aria-pressed={selected}
-              className={`rounded-ctl border bg-veil px-3 py-2.5 text-left transition-colors ${
-                selected ? 'border-oiii' : 'border-filament hover:border-edge'
-              }`}
-            >
-              <span className="block text-sm font-semibold text-ink">
-                {EXPANSION_TRAVEL_CHOICES[choice].label}
-              </span>
-              <span className="mt-0.5 block text-xs text-ink-2">
-                {getExpansionTravelTime(choice)} turns travel
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
-        <span>Earliest start: T{minTravelStart}</span>
-        {expansionSource === undefined ? (
-          <span className="inline-flex items-center gap-1 text-danger">
-            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            No spare outpost ship — build one first
-          </span>
-        ) : expansionSource.departureTurn > currentTurn && (
-          <span className="inline-flex items-center gap-1 text-caution">
-            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            Outpost ship departs T{expansionSource.departureTurn}
-          </span>
+      <SectionHeading
+        icon={isInvasion ? <Swords className="h-4 w-4" /> : <Route className="h-4 w-4" />}
+        title={isInvasion ? 'Invasion travel & soldier cost' : 'Travel time'}
+      />
+      <div className={`grid gap-4 ${isInvasion ? 'sm:grid-cols-2' : 'sm:max-w-56'}`}>
+        <div>
+          <label htmlFor={ticksId} className={LABEL_CLASS}>Travel time (ticks)</label>
+          <input
+            id={ticksId}
+            type="number"
+            min={MIN_TRAVEL_TICKS}
+            value={Number.isNaN(travelTicks) ? '' : travelTicks}
+            onChange={(e) => onTravelTicksChange(parseInt(e.target.value, 10))}
+            onFocus={(e) => e.target.select()}
+            className="field"
+          />
+          {invalidTravel && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-danger">
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+              Enter at least {MIN_TRAVEL_TICKS} tick.
+            </p>
+          )}
+        </div>
+
+        {isInvasion && (
+          <div>
+            <label htmlFor={soldiersId} className={LABEL_CLASS}>
+              Soldier cost (avail {availableSoldiers.toLocaleString()})
+            </label>
+            <input
+              id={soldiersId}
+              type="number"
+              min={1}
+              max={availableSoldiers}
+              value={Number.isNaN(soldierCost) ? '' : soldierCost}
+              onChange={(e) => onSoldierCostChange(parseInt(e.target.value, 10))}
+              onFocus={(e) => e.target.select()}
+              className="field"
+            />
+            {invalidSoldiers && (
+              <p className="mt-1 flex items-center gap-1 text-xs text-danger">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                Enter between 1 and {availableSoldiers.toLocaleString()} soldiers.
+              </p>
+            )}
+          </div>
         )}
+      </div>
+
+      <div className="well mt-3 space-y-0.5 px-3.5 py-2.5 text-sm">
+        <p className="text-ink-2">
+          Departs <span className="font-semibold text-ink">{sourceName} · T{departureTurn}</span>{' '}
+          {isInvasion
+            ? `(keeps Invasion Ship, deducts ${Math.max(0, Math.floor(soldierCost) || 0).toLocaleString()} soldiers)`
+            : '(consumes 1 Outpost Ship)'}
+        </p>
+        <p className="font-semibold text-oiii">
+          {isInvasion
+            ? `Captures automatically on T${arrivalTurn}`
+            : `Colonizes automatically on T${arrivalTurn}`}
+        </p>
       </div>
     </section>
   );
@@ -632,11 +737,13 @@ function SpaceSection({
 
 function StartingSection({
   starting,
+  isInvasion,
   onWorkersChange,
   onStructureChange,
   onDuplicateHomeworld,
 }: {
   starting: PlanetStartingSettings;
+  isInvasion: boolean;
   onWorkersChange: (value: number) => void;
   onStructureChange: (id: keyof PlanetStartingSettings['structures'], value: number) => void;
   onDuplicateHomeworld: () => void;
@@ -653,6 +760,11 @@ function StartingSection({
           </button>
         }
       />
+      {isInvasion && (
+        <p className="-mt-2 mb-3 text-xs text-ink-2">
+          Invaded planets start with 0 workers until a transport unloads there (still editable below).
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <div className="col-span-2 sm:col-span-1">
           <label htmlFor={`${idPrefix}-workers`} className={LABEL_CLASS}>Starting pop</label>

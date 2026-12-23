@@ -8,7 +8,7 @@ import { createStandardStart, createInitialState } from '../sim/defs/seed';
 import { loadGameData } from '../sim/defs/adapter';
 import { STARTING_PLANET_LIMIT, STARTING_RESEARCH_POINTS } from '../sim/rules/constants';
 import gameDataJson from './game_data.json';
-import { Timeline } from './state';
+import { Timeline, type TimelineTurnEvent } from './state';
 import { getPlanetLimitAtTurn, getResearchCompletionTurns } from './globalResearch';
 import { tryActivateNext } from '../sim/engine/lanes';
 import {
@@ -19,18 +19,48 @@ import {
 } from '../constants/planet';
 import {
   DEFAULT_EXPANSION_TRAVEL_CHOICE,
+  DEFAULT_TRAVEL_TICKS,
+  MIN_TRAVEL_TICKS,
   type ExpansionTravelChoice,
   getExpansionTravelTime,
 } from '../constants/travel';
+import {
+  TRANSPORT_CARGO_KEYS,
+  type TransportCargo,
+  type TransportShipId,
+  getTotalTransportCargo,
+  getTransportCapacity,
+  isTransportShipId,
+  normalizeTransportCargo,
+} from '../constants/transport';
 
 // ============================================================================
 // Types
 // ============================================================================
 
+export type ExpansionMethod = 'outpost' | 'invasion';
+
 export interface PlanetExpansionConfig {
-  travelChoice: ExpansionTravelChoice;
+  method?: ExpansionMethod;
+  travelChoice?: ExpansionTravelChoice;
+  travelTicks?: number;
   sourcePlanetIndex?: number;
   departureTurn?: number;
+  soldierCost?: number;
+}
+
+export interface PlanetTransferInput {
+  sourcePlanetIndex: number;
+  destPlanetIndex: number;
+  shipId: TransportShipId;
+  shipCount: number;
+  departureTurn: number;
+  travelTicks: number;
+  cargo: TransportCargo;
+}
+
+export interface PlanetTransfer extends PlanetTransferInput {
+  id: string;
 }
 
 export interface PlanetConfig {
@@ -59,7 +89,9 @@ export interface GameState {
     lane: LaneState;
     completed: string[];
   };
+  transfers: PlanetTransfer[];
   nextPlanetId: number;
+  nextTransferId: number;
   maxPlanets: number;
 }
 
@@ -78,6 +110,7 @@ setDefsCatalog(itemDefinitions);
 const PLANET_LANES: LaneId[] = ['building', 'ship', 'colonist', 'research'];
 const BASE_PLANET_LIMIT = STARTING_PLANET_LIMIT;
 const OUTPOST_SHIP_ID = 'outpost_ship';
+const INVASION_SHIP_ID = 'invasion_ship';
 // The starter outpost ship on HW is intended for the first colonisation mission
 // (see createStandardStart in seed.ts). Reserving it blocked that use case and
 // forced expansion to wait for a constructed ship, so no ships are held back.
@@ -368,10 +401,146 @@ export function getFirstUsableOutpostShipTurn(
 
 export interface PlanetExpansionPlan {
   config: PlanetConfig;
+  method: ExpansionMethod;
   sourcePlanetId: string;
   departureTurn: number;
   arrivalTurn: number;
   travelTime: number;
+  soldierCost?: number;
+}
+
+export function resolveExpansionTravelTicks(expansion: PlanetExpansionConfig): number {
+  if (expansion.travelTicks !== undefined) {
+    if (!Number.isFinite(expansion.travelTicks) || Math.floor(expansion.travelTicks) < MIN_TRAVEL_TICKS) {
+      throw new Error(`Travel time must be at least ${MIN_TRAVEL_TICKS} tick.`);
+    }
+    return Math.floor(expansion.travelTicks);
+  }
+  if (expansion.travelChoice !== undefined) {
+    return getExpansionTravelTime(expansion.travelChoice);
+  }
+  return DEFAULT_TRAVEL_TICKS;
+}
+
+function getFirstUsableInvasionTurn(
+  gameState: GameState,
+  sourcePlanetId: string,
+  soldierCost: number,
+  fromTurn: number = 1
+): number | null {
+  const sourcePlanet = gameState.planets.get(sourcePlanetId);
+  if (!sourcePlanet) return null;
+
+  const startTurn = Math.max(sourcePlanet.startTurn, Math.floor(fromTurn));
+  const endTurn = getPlanetTimelineEndTurn(sourcePlanet);
+  for (let turn = startTurn; turn <= endTurn; turn++) {
+    const state = sourcePlanet.timeline?.getStateAtTurn(turn) ?? sourcePlanet;
+    const hasShip = (state.completedCounts?.[INVASION_SHIP_ID] ?? 0) >= 1;
+    const hasSoldiers = (state.population?.soldiers ?? 0) >= soldierCost;
+    if (hasShip && hasSoldiers) return turn;
+  }
+  return null;
+}
+
+function planOutpostExpansion(
+  gameState: GameState,
+  config: PlanetConfig,
+  expansion: PlanetExpansionConfig,
+  resolvedSourcePlanetId: string,
+  sourcePlanetIndex: number,
+  travelTime: number
+): PlanetExpansionPlan {
+  const desiredDepartureTurn = Math.max(1, config.startTurn - travelTime);
+  const departureTurn =
+    expansion.departureTurn ??
+    getFirstUsableOutpostShipTurn(gameState, resolvedSourcePlanetId, desiredDepartureTurn);
+
+  if (departureTurn === null) {
+    throw new Error('No usable outpost ship is available. Build an Outpost Ship first.');
+  }
+
+  const sourcePlanet = gameState.planets.get(resolvedSourcePlanetId);
+  const sourceState = sourcePlanet?.timeline?.getStateAtTurn(departureTurn) ?? sourcePlanet;
+  const reserved = sourcePlanet ? getReservedOutpostShipCount(sourcePlanet) : RESERVED_OUTPOST_SHIPS;
+  if ((sourceState?.completedCounts?.[OUTPOST_SHIP_ID] ?? 0) <= reserved) {
+    throw new Error(`No usable outpost ship is available on turn ${departureTurn}.`);
+  }
+
+  const hasCustomTicks = expansion.travelTicks !== undefined;
+  const arrivalTurn = hasCustomTicks
+    ? departureTurn + travelTime
+    : Math.max(config.startTurn, departureTurn + travelTime);
+  const nextExpansion: PlanetExpansionConfig = hasCustomTicks
+    ? { method: 'outpost', travelTicks: travelTime, sourcePlanetIndex, departureTurn }
+    : {
+        travelChoice: expansion.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE,
+        sourcePlanetIndex,
+        departureTurn,
+      };
+
+  return {
+    config: { ...config, startTurn: arrivalTurn, expansion: nextExpansion },
+    method: 'outpost',
+    sourcePlanetId: resolvedSourcePlanetId,
+    departureTurn,
+    arrivalTurn,
+    travelTime,
+  };
+}
+
+function planInvasionExpansion(
+  gameState: GameState,
+  config: PlanetConfig,
+  expansion: PlanetExpansionConfig,
+  resolvedSourcePlanetId: string,
+  sourcePlanetIndex: number,
+  travelTime: number
+): PlanetExpansionPlan {
+  const soldierCost = Math.floor(expansion.soldierCost ?? 0);
+  if (!Number.isFinite(soldierCost) || soldierCost < 1) {
+    throw new Error('Soldier cost must be at least 1 for an invasion.');
+  }
+
+  const desiredDepartureTurn = Math.max(1, config.startTurn - travelTime);
+  const departureTurn =
+    expansion.departureTurn ??
+    getFirstUsableInvasionTurn(gameState, resolvedSourcePlanetId, soldierCost, desiredDepartureTurn);
+  if (departureTurn === null) {
+    throw new Error('Invasion requires an Invasion Ship and enough soldiers on the source planet.');
+  }
+
+  const sourcePlanet = gameState.planets.get(resolvedSourcePlanetId);
+  const sourceState = sourcePlanet?.timeline?.getStateAtTurn(departureTurn) ?? sourcePlanet;
+  if ((sourceState?.completedCounts?.[INVASION_SHIP_ID] ?? 0) < 1) {
+    throw new Error(`No Invasion Ship is available on turn ${departureTurn}.`);
+  }
+  const availableSoldiers = Math.floor(sourceState?.population?.soldiers ?? 0);
+  if (availableSoldiers < soldierCost) {
+    throw new Error(
+      `Not enough soldiers on turn ${departureTurn} (need ${soldierCost}, have ${availableSoldiers}).`
+    );
+  }
+
+  const arrivalTurn = departureTurn + travelTime;
+  return {
+    config: {
+      ...config,
+      startTurn: arrivalTurn,
+      expansion: {
+        method: 'invasion',
+        travelTicks: travelTime,
+        sourcePlanetIndex,
+        departureTurn,
+        soldierCost,
+      },
+    },
+    method: 'invasion',
+    sourcePlanetId: resolvedSourcePlanetId,
+    departureTurn,
+    arrivalTurn,
+    travelTime,
+    soldierCost,
+  };
 }
 
 export function planPlanetExpansion(
@@ -381,12 +550,10 @@ export function planPlanetExpansion(
 ): PlanetExpansionPlan {
   const expansion = config.expansion;
   if (!expansion) {
-    throw new Error('Expansion travel choice is required');
+    throw new Error('Expansion configuration is required');
   }
 
-  const travelChoice =
-    expansion.travelChoice ?? DEFAULT_EXPANSION_TRAVEL_CHOICE;
-  const travelTime = getExpansionTravelTime(travelChoice);
+  const travelTime = resolveExpansionTravelTicks(expansion);
   const resolvedSourcePlanetId =
     expansion.sourcePlanetIndex !== undefined
       ? getPlanetIdByIndex(gameState, expansion.sourcePlanetIndex)
@@ -397,125 +564,147 @@ export function planPlanetExpansion(
   }
 
   const sourcePlanetIndex = getPlanetIndexById(gameState, resolvedSourcePlanetId);
-  const desiredDepartureTurn = Math.max(1, config.startTurn - travelTime);
-  const departureTurn =
-    expansion.departureTurn ??
-    getFirstUsableOutpostShipTurn(
-      gameState,
-      resolvedSourcePlanetId,
-      desiredDepartureTurn
-    );
-
-  if (departureTurn === null) {
-    throw new Error(
-      'No usable outpost ship is available. Build an Outpost Ship first.'
-    );
+  const method = expansion.method ?? 'outpost';
+  if (method === 'invasion') {
+    return planInvasionExpansion(gameState, config, expansion, resolvedSourcePlanetId, sourcePlanetIndex, travelTime);
   }
-
-  const sourceState =
-    gameState.planets
-      .get(resolvedSourcePlanetId)
-      ?.timeline?.getStateAtTurn(departureTurn) ??
-    gameState.planets.get(resolvedSourcePlanetId);
-  const sourcePlanetForReserved = gameState.planets.get(resolvedSourcePlanetId);
-  const reserved = sourcePlanetForReserved
-    ? getReservedOutpostShipCount(sourcePlanetForReserved)
-    : RESERVED_OUTPOST_SHIPS;
-  const outpostShips = sourceState?.completedCounts?.[OUTPOST_SHIP_ID] ?? 0;
-  if (outpostShips <= reserved) {
-    throw new Error(
-      `No usable outpost ship is available on turn ${departureTurn}.`
-    );
-  }
-
-  const arrivalTurn = Math.max(config.startTurn, departureTurn + travelTime);
-
-  return {
-    config: {
-      ...config,
-      startTurn: arrivalTurn,
-      expansion: {
-        travelChoice,
-        sourcePlanetIndex,
-        departureTurn,
-      },
-    },
-    sourcePlanetId: resolvedSourcePlanetId,
-    departureTurn,
-    arrivalTurn,
-    travelTime,
-  };
+  return planOutpostExpansion(gameState, config, expansion, resolvedSourcePlanetId, sourcePlanetIndex, travelTime);
 }
 
-function consumeOutpostShip(
+function applyOutpostDeparture(state: PlanetState): void {
+  const current = state.completedCounts[OUTPOST_SHIP_ID] ?? 0;
+  const remaining = Math.max(0, current - 1);
+  if (remaining === 0) {
+    delete state.completedCounts[OUTPOST_SHIP_ID];
+  } else {
+    state.completedCounts[OUTPOST_SHIP_ID] = remaining;
+  }
+}
+
+function applyInvasionDeparture(state: PlanetState, soldierCost: number): void {
+  state.population.soldiers = Math.max(0, state.population.soldiers - soldierCost);
+}
+
+function applyTransferLoad(state: PlanetState, transfer: PlanetTransfer): void {
+  const { cargo, shipId, shipCount } = transfer;
+  state.stocks.metal = Math.max(0, state.stocks.metal - cargo.metal);
+  state.stocks.mineral = Math.max(0, state.stocks.mineral - cargo.mineral);
+  state.stocks.food = Math.max(0, state.stocks.food - cargo.food);
+  state.stocks.energy = Math.max(0, state.stocks.energy - cargo.energy);
+  const takenWorkers = Math.min(cargo.workers, state.population.workersIdle);
+  state.population.workersTotal = Math.max(0, state.population.workersTotal - takenWorkers);
+  state.population.workersIdle = Math.max(0, state.population.workersIdle - takenWorkers);
+  state.population.soldiers = Math.max(0, state.population.soldiers - cargo.soldiers);
+  state.population.scientists = Math.max(0, state.population.scientists - cargo.scientists);
+  const remainingShips = Math.max(0, (state.completedCounts[shipId] ?? 0) - shipCount);
+  if (remainingShips === 0) {
+    delete state.completedCounts[shipId];
+  } else {
+    state.completedCounts[shipId] = remainingShips;
+  }
+}
+
+function applyTransferUnload(state: PlanetState, transfer: PlanetTransfer): void {
+  const { cargo, shipId, shipCount } = transfer;
+  state.stocks.metal += cargo.metal;
+  state.stocks.mineral += cargo.mineral;
+  state.stocks.food += cargo.food;
+  state.stocks.energy += cargo.energy;
+  state.population.workersTotal += cargo.workers;
+  state.population.workersIdle += cargo.workers;
+  state.population.soldiers += cargo.soldiers;
+  state.population.scientists += cargo.scientists;
+  state.completedCounts[shipId] = (state.completedCounts[shipId] ?? 0) + shipCount;
+}
+
+function collectEventsForPlanet(
   gameState: GameState,
-  sourcePlanetId: string,
-  departureTurn: number
-): GameState {
-  const sourcePlanet = gameState.planets.get(sourcePlanetId);
-  if (!sourcePlanet?.timeline) {
-    throw new Error('Expansion source planet timeline is unavailable');
-  }
+  planetIdx: number,
+  planetStartTurn: number
+): { startTurnEvents: Array<(state: PlanetState) => void>; futureEvents: TimelineTurnEvent[] } {
+  const startTurnEvents: Array<(state: PlanetState) => void> = [];
+  const futureEvents: TimelineTurnEvent[] = [];
 
-  const reserved = getReservedOutpostShipCount(sourcePlanet);
-  const departureState = sourcePlanet.timeline.getStateAtTurn(departureTurn);
-  const outpostShips = departureState?.completedCounts?.[OUTPOST_SHIP_ID] ?? 0;
-  if (outpostShips <= reserved) {
-    throw new Error(
-      `No usable outpost ship is available on turn ${departureTurn}.`
-    );
-  }
-
-  const consumed = sourcePlanet.timeline.mutateAtTurn(departureTurn, (state) => {
-    const current = state.completedCounts[OUTPOST_SHIP_ID] ?? 0;
-    state.completedCounts[OUTPOST_SHIP_ID] = Math.max(0, current - 1);
-    if (state.completedCounts[OUTPOST_SHIP_ID] === 0) {
-      delete state.completedCounts[OUTPOST_SHIP_ID];
+  const pushEvent = (turn: number, apply: (state: PlanetState) => void) => {
+    if (turn === planetStartTurn) {
+      startTurnEvents.push(apply);
+    } else if (turn > planetStartTurn) {
+      futureEvents.push({ turn, apply });
     }
-  });
-
-  if (!consumed) {
-    throw new Error(`Unable to consume outpost ship on turn ${departureTurn}`);
-  }
-
-  const currentTurn = sourcePlanet.currentTurn ?? sourcePlanet.startTurn;
-  const currentSnapshot =
-    sourcePlanet.timeline.getStateAtTurn(currentTurn) ?? sourcePlanet;
-  const refreshedSource = withPlanetMetadata(currentSnapshot, sourcePlanet);
-  const planets = new Map(gameState.planets);
-  planets.set(sourcePlanetId, refreshedSource);
-
-  return {
-    ...gameState,
-    planets,
   };
-}
-
-function reapplyExpansionConsumptions(gameState: GameState): GameState {
-  let nextState = gameState;
 
   for (const planet of gameState.planets.values()) {
-    const expansion = planet.expansion;
-    if (
-      expansion?.sourcePlanetIndex === undefined ||
-      expansion.departureTurn === undefined
-    ) {
-      continue;
+    const exp = planet.expansion;
+    if (exp?.sourcePlanetIndex !== planetIdx || exp.departureTurn === undefined) continue;
+    if (exp.method === 'invasion') {
+      const cost = Math.max(1, Math.floor(exp.soldierCost ?? 1));
+      pushEvent(exp.departureTurn, (s) => applyInvasionDeparture(s, cost));
+    } else {
+      pushEvent(exp.departureTurn, applyOutpostDeparture);
     }
-
-    const sourcePlanetId = getPlanetIdByIndex(
-      nextState,
-      expansion.sourcePlanetIndex
-    );
-    if (!sourcePlanetId) continue;
-    nextState = consumeOutpostShip(
-      nextState,
-      sourcePlanetId,
-      expansion.departureTurn
-    );
   }
 
-  return nextState;
+  for (const transfer of gameState.transfers) {
+    if (transfer.sourcePlanetIndex === planetIdx) {
+      pushEvent(transfer.departureTurn, (s) => applyTransferLoad(s, transfer));
+    }
+    if (transfer.destPlanetIndex === planetIdx) {
+      const arrivalTurn = transfer.departureTurn + transfer.travelTicks;
+      pushEvent(arrivalTurn, (s) => applyTransferUnload(s, transfer));
+    }
+  }
+
+  return { startTurnEvents, futureEvents };
+}
+
+function applyPlanetEventAtTurn(
+  gameState: GameState,
+  planetId: string,
+  turn: number,
+  apply: (state: PlanetState) => void
+): GameState {
+  const planet = gameState.planets.get(planetId);
+  if (!planet?.timeline) {
+    throw new Error('Target planet timeline is unavailable');
+  }
+  if (turn === planet.startTurn) {
+    const ok = planet.timeline.mutateAtTurn(planet.startTurn, apply);
+    if (!ok) {
+      throw new Error(`Unable to apply event on turn ${turn}`);
+    }
+  } else if (turn > planet.startTurn) {
+    planet.timeline.addTurnEvent(turn, apply);
+  }
+  const currentTurn = planet.currentTurn ?? planet.startTurn;
+  const snap = planet.timeline.getStateAtTurn(currentTurn) ?? planet;
+  const planets = new Map(gameState.planets);
+  planets.set(planetId, withPlanetMetadata(snap, planet));
+  return { ...gameState, planets };
+}
+
+function reapplyAllScheduledEvents(gameState: GameState): GameState {
+  const planets = new Map(gameState.planets);
+  const planetIds = Array.from(planets.keys());
+
+  for (let idx = 0; idx < planetIds.length; idx++) {
+    const planetId = planetIds[idx];
+    const planet = planets.get(planetId);
+    if (!planet?.timeline) continue;
+
+    const { startTurnEvents, futureEvents } = collectEventsForPlanet(gameState, idx, planet.startTurn);
+    if (startTurnEvents.length > 0) {
+      planet.timeline.mutateAtTurn(planet.startTurn, (s) => {
+        for (const apply of startTurnEvents) apply(s);
+      });
+    }
+    planet.timeline.setTurnEvents(futureEvents);
+
+    const currentTurn = planet.currentTurn ?? planet.startTurn;
+    const currentSnapshot = planet.timeline.getStateAtTurn(currentTurn) ?? planet;
+    planets.set(planetId, withPlanetMetadata(currentSnapshot, planet));
+  }
+
+  return { ...gameState, planets };
 }
 
 function resetWorkItemForStart(
@@ -592,7 +781,9 @@ export function createInitialGameState(): GameState {
     planets,
     currentPlanetId: 'planet-1',
     globalResearch: createInitialGlobalResearchState(),
+    transfers: [],
     nextPlanetId: 2,
+    nextTransferId: 1,
     maxPlanets: STARTING_PLANET_LIMIT,
   };
 }
@@ -601,23 +792,22 @@ export function createInitialGameState(): GameState {
  * Add a new planet to the game
  */
 export function addPlanet(gameState: GameState, config: PlanetConfig): GameState {
-  let workingGameState = gameState;
   let effectiveConfig = config;
   let expansionPlan: PlanetExpansionPlan | null = null;
 
   if (config.expansion) {
     expansionPlan = planPlanetExpansion(
-      workingGameState,
+      gameState,
       config,
-      workingGameState.currentPlanetId
+      gameState.currentPlanetId
     );
     effectiveConfig = expansionPlan.config;
   }
 
-  const requestedPlanetNumber = workingGameState.planets.size + 1;
+  const requestedPlanetNumber = gameState.planets.size + 1;
   if (requestedPlanetNumber > BASE_PLANET_LIMIT) {
     const effectiveLimit = getPlanetLimitAtTurn(
-      workingGameState,
+      gameState,
       effectiveConfig.startTurn
     );
     if (requestedPlanetNumber > effectiveLimit) {
@@ -625,48 +815,170 @@ export function addPlanet(gameState: GameState, config: PlanetConfig): GameState
     }
   }
 
-  if (expansionPlan) {
-    workingGameState = consumeOutpostShip(
-      workingGameState,
-      expansionPlan.sourcePlanetId,
-      expansionPlan.departureTurn
-    );
-  }
-
-  const planetId = `planet-${workingGameState.nextPlanetId}`;
-
-  // Create planet with starter configuration
+  const planetId = `planet-${gameState.nextPlanetId}`;
   const starterConfig = createStarterConfig(effectiveConfig);
-
   const newPlanet = createInitialState(itemDefinitions, starterConfig) as ExtendedPlanetState;
 
-  // Set extended fields
   newPlanet.id = planetId;
   newPlanet.name = effectiveConfig.name;
   newPlanet.startTurn = effectiveConfig.startTurn;
   newPlanet.currentTurn = effectiveConfig.startTurn;
   newPlanet.expansion = effectiveConfig.expansion;
   newPlanet.completedResearch = getCompletedResearchAtTurnFromPlan(
-    workingGameState,
-    getResearchCompletionTurns(workingGameState),
+    gameState,
+    getResearchCompletionTurns(gameState),
     effectiveConfig.startTurn
   );
-
-  // Keep research lane but empty (for compatibility with turn engine)
-  // Research is handled globally but we need the lane structure
-
-  // Create timeline for new planet (completely lazy - computes on-demand)
   newPlanet.timeline = new Timeline(newPlanet);
 
-  // Create new game state with added planet
-  const newPlanets = new Map(workingGameState.planets);
+  const newPlanets = new Map(gameState.planets);
   newPlanets.set(planetId, newPlanet);
 
-  return {
-    ...workingGameState,
+  let nextState: GameState = {
+    ...gameState,
     planets: newPlanets,
-    nextPlanetId: workingGameState.nextPlanetId + 1,
+    nextPlanetId: gameState.nextPlanetId + 1,
   };
+
+  if (expansionPlan) {
+    const plan = expansionPlan;
+    nextState = applyPlanetEventAtTurn(nextState, plan.sourcePlanetId, plan.departureTurn, (s) => {
+      if (plan.method === 'invasion') {
+        applyInvasionDeparture(s, plan.soldierCost ?? 1);
+      } else {
+        applyOutpostDeparture(s);
+      }
+    });
+  }
+
+  return nextState;
+}
+
+function validateTransferInput(
+  gameState: GameState,
+  input: PlanetTransferInput
+): {
+  sourcePlanetId: string;
+  destPlanetId: string;
+  sourcePlanet: ExtendedPlanetState;
+  destPlanet: ExtendedPlanetState;
+  normalized: PlanetTransferInput;
+} {
+  if (input.sourcePlanetIndex === input.destPlanetIndex) {
+    throw new Error('Source and destination planets must be different.');
+  }
+  const sourcePlanetId = getPlanetIdByIndex(gameState, input.sourcePlanetIndex);
+  const destPlanetId = getPlanetIdByIndex(gameState, input.destPlanetIndex);
+  const sourcePlanet = sourcePlanetId ? gameState.planets.get(sourcePlanetId) : undefined;
+  const destPlanet = destPlanetId ? gameState.planets.get(destPlanetId) : undefined;
+  if (!sourcePlanetId || !destPlanetId || !sourcePlanet?.timeline || !destPlanet?.timeline) {
+    throw new Error('Transfer source or destination planet is unavailable.');
+  }
+  if (!isTransportShipId(input.shipId)) {
+    throw new Error(`Unsupported transport ship: ${input.shipId}`);
+  }
+  const shipCount = Math.floor(input.shipCount);
+  if (!Number.isFinite(shipCount) || shipCount < 1) {
+    throw new Error('At least 1 transport ship is required.');
+  }
+  const travelTicks = Math.floor(input.travelTicks);
+  if (!Number.isFinite(travelTicks) || travelTicks < MIN_TRAVEL_TICKS) {
+    throw new Error(`Travel time must be at least ${MIN_TRAVEL_TICKS} tick.`);
+  }
+  const departureTurn = Math.floor(input.departureTurn);
+  if (departureTurn < sourcePlanet.startTurn) {
+    throw new Error(`Departure turn T${departureTurn} is before source planet starts (T${sourcePlanet.startTurn}).`);
+  }
+  const arrivalTurn = departureTurn + travelTicks;
+  if (arrivalTurn < destPlanet.startTurn) {
+    throw new Error(
+      `Transfer arrives on T${arrivalTurn}, before ${destPlanet.name} exists (start turn T${destPlanet.startTurn}).`
+    );
+  }
+  const cargo = normalizeTransportCargo(input.cargo);
+  if (getTotalTransportCargo(cargo) <= 0) {
+    throw new Error('Load at least 1 unit of cargo or colonists to send a transport.');
+  }
+  const capacity = getTransportCapacity(input.shipId, shipCount);
+  for (const key of TRANSPORT_CARGO_KEYS) {
+    if (cargo[key] > capacity[key]) {
+      throw new Error(`Cargo exceeds ship capacity for ${key} (max ${capacity[key]}).`);
+    }
+  }
+  const sourceState = sourcePlanet.timeline.getStateAtTurn(departureTurn);
+  if (!sourceState) {
+    throw new Error(`Source planet has no simulated state on turn ${departureTurn}.`);
+  }
+  const availableShips = sourceState.completedCounts[input.shipId] ?? 0;
+  if (availableShips < shipCount) {
+    throw new Error(`Not enough ${input.shipId} ships on turn ${departureTurn} (need ${shipCount}, have ${availableShips}).`);
+  }
+  validateSourceCargoAvailability(sourceState, cargo, departureTurn);
+  return {
+    sourcePlanetId,
+    destPlanetId,
+    sourcePlanet,
+    destPlanet,
+    normalized: { ...input, shipCount, departureTurn, travelTicks, cargo },
+  };
+}
+
+function validateSourceCargoAvailability(
+  sourceState: PlanetState,
+  cargo: TransportCargo,
+  departureTurn: number
+): void {
+  const checks: Array<[string, number, number]> = [
+    ['metal', cargo.metal, Math.floor(sourceState.stocks.metal)],
+    ['mineral', cargo.mineral, Math.floor(sourceState.stocks.mineral)],
+    ['food', cargo.food, Math.floor(sourceState.stocks.food)],
+    ['energy', cargo.energy, Math.floor(sourceState.stocks.energy)],
+    ['idle workers', cargo.workers, Math.floor(sourceState.population.workersIdle)],
+    ['soldiers', cargo.soldiers, Math.floor(sourceState.population.soldiers)],
+    ['scientists', cargo.scientists, Math.floor(sourceState.population.scientists)],
+  ];
+  for (const [label, needed, have] of checks) {
+    if (needed > have) {
+      throw new Error(`Not enough ${label} on turn ${departureTurn} (need ${needed}, have ${have}).`);
+    }
+  }
+}
+
+export function addTransfer(
+  gameState: GameState,
+  input: PlanetTransferInput,
+  preserveId?: string
+): { gameState: GameState; transferId: string } {
+  const { sourcePlanetId, destPlanetId, normalized } =
+    validateTransferInput(gameState, input);
+
+  const transferId = preserveId ?? `tr_${gameState.nextTransferId}`;
+  const transfer: PlanetTransfer = { id: transferId, ...normalized };
+  let nextState: GameState = {
+    ...gameState,
+    transfers: [...gameState.transfers, transfer],
+    nextTransferId: gameState.nextTransferId + 1,
+  };
+
+  nextState = applyPlanetEventAtTurn(nextState, sourcePlanetId, transfer.departureTurn, (s) =>
+    applyTransferLoad(s, transfer)
+  );
+  const arrivalTurn = transfer.departureTurn + transfer.travelTicks;
+  nextState = applyPlanetEventAtTurn(nextState, destPlanetId, arrivalTurn, (s) =>
+    applyTransferUnload(s, transfer)
+  );
+
+  return { gameState: nextState, transferId };
+}
+
+export function removeTransfer(gameState: GameState, transferId: string): GameState {
+  const exists = gameState.transfers.some((t) => t.id === transferId);
+  if (!exists) return gameState;
+
+  return refreshLocalResearchGates({
+    ...gameState,
+    transfers: gameState.transfers.filter((t) => t.id !== transferId),
+  });
 }
 
 /**
@@ -751,10 +1063,24 @@ export function updatePlanetConfig(
 
   const newPlanets = new Map(gameState.planets);
   newPlanets.set(planetId, updatedPlanet);
-  return {
+  const nextState: GameState = {
     ...gameState,
     planets: newPlanets,
     currentPlanetId: planetId,
+  };
+  const planetIdx = getPlanetIndexById(nextState, planetId);
+  const { startTurnEvents, futureEvents } = collectEventsForPlanet(nextState, planetIdx, updatedPlanet.startTurn);
+  if (startTurnEvents.length > 0) {
+    updatedPlanet.timeline.mutateAtTurn(updatedPlanet.startTurn, (s) => {
+      for (const apply of startTurnEvents) apply(s);
+    });
+  }
+  updatedPlanet.timeline.setTurnEvents(futureEvents);
+  const snap = updatedPlanet.timeline.getStateAtTurn(updatedPlanet.startTurn) ?? updatedPlanet;
+  newPlanets.set(planetId, withPlanetMetadata(snap, updatedPlanet));
+  return {
+    ...nextState,
+    planets: newPlanets,
   };
 }
 
@@ -799,7 +1125,7 @@ export function refreshLocalResearchGates(gameState: GameState): GameState {
     newPlanets.set(planetId, refreshedPlanet);
   }
 
-  return reapplyExpansionConsumptions({
+  return reapplyAllScheduledEvents({
     ...gameState,
     planets: newPlanets,
   });
@@ -818,7 +1144,12 @@ export function canRemovePlanet(gameState: GameState, planetId: string): string 
   for (const [otherId, other] of gameState.planets.entries()) {
     if (otherId === planetId) continue;
     if (other.expansion?.sourcePlanetIndex === planetIdx) {
-      return `Cannot remove: ${other.name} was colonised from this planet.`;
+      return `Cannot remove: ${other.name} was expanded from this planet.`;
+    }
+  }
+  for (const transfer of gameState.transfers) {
+    if (transfer.sourcePlanetIndex === planetIdx || transfer.destPlanetIndex === planetIdx) {
+      return 'Cannot remove: cancel scheduled transport transfers involving this planet first.';
     }
   }
   return null;
@@ -861,6 +1192,8 @@ export function resetToHomeworld(gameState: GameState): GameState {
     planets: new Map([['planet-1', homeworld]]),
     currentPlanetId: 'planet-1',
     globalResearch: createInitialGlobalResearchState(),
+    transfers: [],
     nextPlanetId: 2,
+    nextTransferId: 1,
   };
 }

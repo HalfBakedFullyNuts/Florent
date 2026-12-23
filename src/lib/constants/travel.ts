@@ -14,6 +14,9 @@ export const GALAXY_TRAVEL_DELAY: Record<GalaxyChoice, number> = {
   even: TRAVEL_TIMES[1].galaxy_to_galaxy,    // 26 turns
 };
 
+export const MIN_TRAVEL_TICKS = 1;
+export const DEFAULT_TRAVEL_TICKS = 16;
+
 export type ExpansionTravelChoice = 'inside_system' | 'inside_galaxy' | 'galaxy_to_galaxy';
 
 export const DEFAULT_EXPANSION_TRAVEL_CHOICE: ExpansionTravelChoice = 'inside_galaxy';
@@ -23,6 +26,16 @@ export const EXPANSION_TRAVEL_CHOICES: Record<ExpansionTravelChoice, { label: st
   inside_galaxy:    { label: 'Same Galaxy',       scope: 'inside_galaxy' },
   galaxy_to_galaxy: { label: 'Different Galaxy',  scope: 'galaxy_to_galaxy' },
 };
+
+export function normalizeTravelTicks(
+  value: number | undefined,
+  fallback: number = DEFAULT_TRAVEL_TICKS,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return Math.max(MIN_TRAVEL_TICKS, Math.floor(fallback));
+  }
+  return Math.max(MIN_TRAVEL_TICKS, Math.floor(value));
+}
 
 export function getExpansionTravelTime(
   choice: ExpansionTravelChoice,

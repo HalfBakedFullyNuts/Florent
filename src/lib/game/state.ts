@@ -10,6 +10,11 @@ import { cloneState } from '../sim/engine/helpers';
 import { getLogger } from './logger';
 import { computeNetOutputsPerTurn } from '../sim/engine/outputs';
 
+export interface TimelineTurnEvent {
+  turn: number;
+  apply: (state: PlanetState) => void;
+}
+
 /**
  * Timeline state manager with a fixed turn window.
  */
@@ -24,6 +29,8 @@ export class Timeline {
   private highestComputedIndex: number = 0; // Track how far we've computed
   private _batchDepth: number = 0; // Nesting depth for withBatch
   private _batchMinIndex: number = Infinity; // Lowest dirty index seen during batch
+  private turnEvents: Map<number, Array<(state: PlanetState) => void>> = new Map();
+  private maxScheduledEventTurn: number = -1;
 
   constructor(initialState: PlanetState, totalTurns: number = Timeline.DEFAULT_TURNS) {
     const sanitizedTotalTurns = Number.isFinite(totalTurns)
@@ -190,6 +197,80 @@ export class Timeline {
   }
 
   /**
+   * Append a single scheduled turn event (> startTurn) incrementally without wiping
+   * already-computed mutations at that turn; also retained for future recomputes.
+   */
+  addTurnEvent(turn: number, apply: (state: PlanetState) => void): void {
+    const initialTurn = this.states[0]?.currentTurn || 1;
+    if (turn <= initialTurn) return;
+
+    const bucket = this.turnEvents.get(turn);
+    if (bucket) {
+      bucket.push(apply);
+    } else {
+      this.turnEvents.set(turn, [apply]);
+    }
+    if (turn > this.maxScheduledEventTurn) {
+      this.maxScheduledEventTurn = turn;
+    }
+
+    const index = turn - initialTurn;
+    if (index >= this.states.length) return;
+    this.stableFromTurn = -1;
+    if (index <= this.highestComputedIndex && this.states[index]) {
+      apply(this.states[index]);
+      if (index + 1 < this.states.length) {
+        this.recomputeAll(index + 1);
+      }
+    }
+  }
+
+  /**
+   * Register scheduled events that fire at specific turns (> startTurn) during simulation.
+   * Recomputes from the earliest affected turn so future mutations preserve these events.
+   */
+  setTurnEvents(events: TimelineTurnEvent[]): void {
+    const initialTurn = this.states[0]?.currentTurn || 1;
+    let earliestChangedTurn = Infinity;
+    for (const prevTurn of this.turnEvents.keys()) {
+      earliestChangedTurn = Math.min(earliestChangedTurn, prevTurn);
+    }
+
+    this.turnEvents.clear();
+    this.maxScheduledEventTurn = -1;
+
+    for (const event of events) {
+      if (event.turn <= initialTurn) continue;
+      const bucket = this.turnEvents.get(event.turn);
+      if (bucket) {
+        bucket.push(event.apply);
+      } else {
+        this.turnEvents.set(event.turn, [event.apply]);
+      }
+      if (event.turn > this.maxScheduledEventTurn) {
+        this.maxScheduledEventTurn = event.turn;
+      }
+      earliestChangedTurn = Math.min(earliestChangedTurn, event.turn);
+    }
+
+    if (earliestChangedTurn < Infinity) {
+      this.stableFromTurn = -1;
+      const fromIndex = Math.max(1, earliestChangedTurn - initialTurn);
+      if (fromIndex < this.states.length && fromIndex <= this.highestComputedIndex) {
+        this.recomputeAll(fromIndex);
+      }
+    }
+  }
+
+  private applyScheduledEventsForTurn(state: PlanetState): void {
+    const handlers = this.turnEvents.get(state.currentTurn);
+    if (!handlers || handlers.length === 0) return;
+    for (const handler of handlers) {
+      handler(state);
+    }
+  }
+
+  /**
    * Ensure states are computed up to a given index
    * @param index - The index to ensure is computed
    */
@@ -220,6 +301,7 @@ export class Timeline {
       // Clone previous state and run turn
       this.states[i] = cloneState(this.states[i - 1]);
       runTurn(this.states[i], this.completionBuffer);
+      this.applyScheduledEventsForTurn(this.states[i]);
       lastComputedIndex = i;
 
       // Detect stable state (no active items, no pending queues)
@@ -267,8 +349,11 @@ export class Timeline {
       this.completionBuffer.clear();
       this.highestComputedIndex = 0;
     } else {
-      // When recomputing from a mutation, only reset computed index to just before mutation
-      this.highestComputedIndex = Math.max(0, fromIndex - 1);
+      // When recomputing from a mutation, never jump past the already-computed frontier
+      this.highestComputedIndex = Math.min(
+        this.highestComputedIndex,
+        Math.max(0, fromIndex - 1)
+      );
     }
 
     // Compute up to where we were before, or at least to the lazy buffer
@@ -290,6 +375,11 @@ export class Timeline {
    * 4. Worker growth is zero (either because food is 0, or workers are at the housing cap, or no workers exist).
    */
   private isStableState(state: PlanetState): boolean {
+    // 0. Check pending future scheduled turn events (expansions, transport arrivals/departures)
+    if (this.maxScheduledEventTurn > state.currentTurn) {
+      return false;
+    }
+
     // 1. Check if all lanes are empty
     for (const lane of Object.values(state.lanes)) {
       if (lane.active !== null || lane.pendingQueue.length > 0) {

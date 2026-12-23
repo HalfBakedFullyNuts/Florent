@@ -2,6 +2,9 @@
 
 One- to two-sentence entries, newest first, per CLAUDE.md.
 
+## 2026-12-23 — Stockpile-driven colonization, invasion, and transport transfers use scheduled Timeline turn events
+Claiming new planets now launches directly from `Outpost Ship` (custom `travelTicks >= 1`, consuming the ship at departure) or `Invasion Ship` (requiring soldiers, keeping the ship, deducting `soldierCost`, starting the target at 0 workers) in the Ships panel, and `Freighter`/`Merchant`/`Trader` ships load/unload resources and colonists via `GameState.transfers`. Scheduled departures and arrivals register as turn events on `Timeline` (`addTurnEvent`/`setTurnEvents`, disabling `isStableState` until after the latest event) so later queue edits preserve them, and persist backward-compatibly in `b3.`/`q4.` URLs (reusing the `tc` varint for custom ticks/invasion plus `tr`/`ct` transfer commands).
+
 ## 2026-10-27 — Node pinned to 24.22.1 (CVE-2026-111497, Brotli decoder)
 Every place the repo chooses a Node runtime (StaticHost image, all Dockerfile stages, `.nvmrc`) names the patch release `24.22.1` instead of a floating `24` tag, and `engines.node` is `^24.22.1 || >=26.12.1` so npm warns on a vulnerable local Node; bump these deliberately, never below the fixed release.
 

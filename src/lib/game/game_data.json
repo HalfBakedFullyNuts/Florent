@@ -350,7 +350,7 @@
           "id": "shipyard"
         }
       ],
-      "special": "Stores up to 120000 metal and 80000 mineral; capacity of 40000 shared for energy, food and colonists"
+      "special": "Carries +120,000 metal, +80,000 mineral, +40,000 food, +40,000 energy, +40,000 workers, +40,000 soldiers, and +40,000 scientists each at once"
     },
     {
       "id": "scout",
@@ -564,11 +564,11 @@
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 32000
+          "amount": 36000
         }
       ],
       "build_requirements": {
-        "workers_occupied": 36000
+        "workers_occupied": 50000
       },
       "consumption": [],
       "requirements": [
@@ -577,7 +577,7 @@
           "id": "shipyard"
         }
       ],
-      "special": "Stores up to 240000 metal and 160000 mineral; capacity of 80000 shared for energy, food and colonists"
+      "special": "Carries +240,000 metal, +160,000 mineral, +80,000 food, +80,000 energy, +80,000 workers, +80,000 soldiers, and +80,000 scientists each at once"
     },
     {
       "id": "trader",
@@ -585,21 +585,21 @@
       "category": "ship",
       "subcategory": "transport",
       "tier": 3,
-      "build_time_turns": 12,
+      "build_time_turns": 16,
       "cost": [
         {
           "type": "resource",
           "id": "metal",
-          "amount": 72000
+          "amount": 96000
         },
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 48000
+          "amount": 64000
         }
       ],
       "build_requirements": {
-        "workers_occupied": 60000
+        "workers_occupied": 100000
       },
       "consumption": [],
       "requirements": [
@@ -608,7 +608,7 @@
           "id": "space_dock"
         }
       ],
-      "special": "Stores up to 480000 metal and 320000 mineral; capacity of 160000 shared for energy, food and colonists"
+      "special": "Carries +480,000 metal, +320,000 mineral, +160,000 food, +160,000 energy, +160,000 workers, +160,000 soldiers, and +160,000 scientists each at once"
     }
   ],
   "structures": [
