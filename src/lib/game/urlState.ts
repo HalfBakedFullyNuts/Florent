@@ -24,11 +24,14 @@ import {
   GameState,
   PlanetConfig,
   addPlanet,
+  cancelTradeRoute,
+  createTradeRoute,
   getLocalResearchGateForItem,
   refreshLocalResearchGates,
   removePlanet,
   resetToHomeworld,
   updatePlanetConfig,
+  type CreateTradeRouteParams,
 } from './gameState';
 import { GameController } from './commands';
 import { getDefs } from '../sim/engine/defsRegistry';
@@ -184,6 +187,12 @@ const EXPANSION_TRAVEL_FROM_CODE: Record<number, ExpansionTravelChoice> = {
   1: 'inside_galaxy',
   2: 'galaxy_to_galaxy',
 };
+const TRADE_SHIP_CODE: Record<string, number> = {
+  freighter: 0,
+  merchant: 1,
+  trader: 2,
+};
+const TRADE_SHIP_DEC: readonly string[] = ['freighter', 'merchant', 'trader'];
 
 // ---------------------------------------------------------------------------
 // Command types
@@ -215,7 +224,10 @@ type V2CommandType =
   | ['xa']                                  // reset all additional planets and home queue
   | ['sf', number, string, number]          // accept shortfall: planetIdx, laneCode, seqId
   | ['x', number]                           // reset: planetIdx
-  | ['dp', number];                         // delete planet: planetIdx
+  | ['dp', number]                          // delete planet: planetIdx
+  | ['tr', number, number, number, number, number, number, number, number, number]
+  // trade route: srcIdx, dstIdx, shipCode, departureTurn, travelTicks, metal, mineral, energy, food
+  | ['tc', number];                         // cancel trade route: routeSeqId
 
 // Union used at runtime
 type CommandType = V1CommandType | V2CommandType;
@@ -353,6 +365,7 @@ export interface CommandHistoryCheckpoint {
   length: number;
   nextSeqId: number;
   entryIdToSeqId: Map<string, number>;
+  tradeRouteIdToSeqId: Map<string, number>;
 }
 
 export class CommandHistory {
@@ -361,6 +374,8 @@ export class CommandHistory {
   private nextSeqId = 1;
   // maps live entryId (from queueItem result) → seqId stored in URL
   private entryIdToSeqId = new Map<string, number>();
+  // maps live tradeRouteId → seqId stored in URL for cancel lookups
+  private tradeRouteIdToSeqId = new Map<string, number>();
 
   /**
    * Record a queue command. Pass the entryId returned by queueItem so cancel/reorder
@@ -457,19 +472,61 @@ export class CommandHistory {
     this.commands.push(['xa']);
   }
 
+  recordTradeRoute(
+    srcPlanetIdx: number,
+    dstPlanetIdx: number,
+    routeId: string,
+    params: Pick<CreateTradeRouteParams, 'shipId' | 'departureTurn' | 'travelTicks' | 'cargo'>
+  ) {
+    const shipCode = TRADE_SHIP_CODE[params.shipId];
+    if (shipCode === undefined) {
+      console.warn(`[CommandHistory] Unknown trade ship: ${params.shipId}`);
+      return;
+    }
+    const seqId = this.nextSeqId++;
+    this.tradeRouteIdToSeqId.set(routeId, seqId);
+    this.commands.push([
+      'tr',
+      srcPlanetIdx,
+      dstPlanetIdx,
+      shipCode,
+      params.departureTurn,
+      Math.max(1, Math.floor(params.travelTicks)),
+      params.cargo.metal,
+      params.cargo.mineral,
+      params.cargo.energy,
+      params.cargo.food,
+    ]);
+  }
+
+  recordCancelTradeRoute(routeId: string) {
+    const seqId = this.tradeRouteIdToSeqId.get(routeId);
+    if (seqId === undefined) {
+      console.warn(`[CommandHistory] Cancel trade route: unknown routeId ${routeId}`);
+      return;
+    }
+    this.commands.push(['tc', seqId]);
+  }
+
   getCommands(): V2CommandType[] {
     return [...this.commands];
   }
 
   /** Marks the current history so a declined change can be rolled back with restore(). */
   checkpoint(): CommandHistoryCheckpoint {
-    return { length: this.commands.length, nextSeqId: this.nextSeqId, entryIdToSeqId: new Map(this.entryIdToSeqId) };
+    return {
+      length: this.commands.length,
+      nextSeqId: this.nextSeqId,
+      entryIdToSeqId: new Map(this.entryIdToSeqId),
+      tradeRouteIdToSeqId: new Map(this.tradeRouteIdToSeqId),
+    };
   }
 
   restore(checkpoint: CommandHistoryCheckpoint): void {
     this.commands = this.commands.slice(0, checkpoint.length);
     this.nextSeqId = checkpoint.nextSeqId;
     this.entryIdToSeqId = new Map(checkpoint.entryIdToSeqId);
+    this.tradeRouteIdToSeqId = new Map(checkpoint.tradeRouteIdToSeqId);
   }
 
   /**
@@ -485,6 +542,8 @@ export class CommandHistory {
     this.commands = [];
     this.nextSeqId = 1;
     this.entryIdToSeqId.clear();
+    this.tradeRouteIdToSeqId.clear();
+    let tradeRouteCounter = 0;
 
     for (const cmd of cmds) {
       if (cmd[0] === 'q') {
@@ -510,6 +569,11 @@ export class CommandHistory {
         const seqId = this.nextSeqId++;
         this.entryIdToSeqId.set(`__s${seqId}`, seqId);
         this.commands.push(cmd as V2CommandType);
+      } else if (cmd[0] === 'tr') {
+        const seqId = this.nextSeqId++;
+        tradeRouteCounter += 1;
+        this.tradeRouteIdToSeqId.set(`tr_${tradeRouteCounter}`, seqId);
+        this.commands.push(cmd as V2CommandType);
       } else {
         // Keep all other commands as-is (they are version-normalised during replay)
         this.commands.push(cmd as V2CommandType);
@@ -521,6 +585,7 @@ export class CommandHistory {
     this.commands = [];
     this.nextSeqId = 1;
     this.entryIdToSeqId.clear();
+    this.tradeRouteIdToSeqId.clear();
   }
 }
 
@@ -617,6 +682,9 @@ const COMMAND_TAG: Record<string, number> = {
   x: 9,
   w: 10,
   sf: 11,
+  dp: 12,
+  tr: 13,
+  tc: 14,
 };
 
 const COMMAND_BY_TAG: Record<number, V2CommandType[0]> = {
@@ -632,6 +700,9 @@ const COMMAND_BY_TAG: Record<number, V2CommandType[0]> = {
   9: 'x',
   10: 'w',
   11: 'sf',
+  12: 'dp',
+  13: 'tr',
+  14: 'tc',
 };
 
 const LANE_TO_BINARY: Record<string, number> = {
@@ -664,6 +735,7 @@ const PLANET_HAS_EXPANSION_DEPARTURE = 1 << 7;
 const SHARE_HAS_NAME = 1 << 0;
 const SHARE_HAS_AUTHOR = 1 << 1;
 const SHARE_HAS_TIME = 1 << 2;
+const COMPACT_HAS_TRADE_ROUTES = 1 << 3;
 const PLANET_FLAG_MASK = PLANET_HAS_START_TURN
   | PLANET_HAS_ABUNDANCE
   | PLANET_HAS_SPACE
@@ -673,10 +745,12 @@ const PLANET_FLAG_MASK = PLANET_HAS_START_TURN
   | PLANET_HAS_EXPANSION_SOURCE
   | PLANET_HAS_EXPANSION_DEPARTURE;
 const SHARE_FLAG_MASK = SHARE_HAS_NAME | SHARE_HAS_AUTHOR | SHARE_HAS_TIME;
+const COMPACT_SHARE_FLAG_MASK = SHARE_FLAG_MASK | COMPACT_HAS_TRADE_ROUTES;
 const MAX_BINARY_PLANETS = 64;
 const MAX_BINARY_COMMANDS = 20000;
 const MAX_BINARY_STRING_BYTES = 2048;
 const MAX_COMPACT_LANE_ENTRIES = 20000;
+const MAX_COMPACT_TRADE_ROUTES = 2000;
 const MAX_COMPACT_QUANTITY = 1_000_000_000;
 const MAX_COMPACT_WAIT_TURNS = 1_000_000;
 const COMPACT_ENTRY_IS_WAIT = 1 << 0;
@@ -692,10 +766,23 @@ interface CompactPlanEntry {
 
 type CompactLanePlan = CompactPlanEntry[];
 
+interface CompactTradeRouteEntry {
+  srcIdx: number;
+  dstIdx: number;
+  shipCode: number;
+  departureTurn: number;
+  travelTicks: number;
+  metal: number;
+  mineral: number;
+  energy: number;
+  food: number;
+}
+
 interface CompactSharePlan {
   planets: V2CompactPlanetConfig[];
   research: CompactLanePlan;
   planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>;
+  tradeRoutes: CompactTradeRouteEntry[];
   share?: V2ShareMetadata;
 }
 
@@ -778,8 +865,31 @@ function extractCompactSharePlan(
     };
   });
 
+  const planetIds = Array.from(gameState.planets.keys());
+  const tradeRoutes: CompactTradeRouteEntry[] = [];
+  for (const route of gameState.tradeRoutes) {
+    if (route.cancelled) continue;
+    const srcIdx = planetIds.indexOf(route.sourcePlanetId);
+    const dstIdx = planetIds.indexOf(route.destinationPlanetId);
+    const shipCode = TRADE_SHIP_CODE[route.shipId];
+    if (srcIdx < 0 || dstIdx < 0 || shipCode === undefined) continue;
+    tradeRoutes.push({
+      srcIdx,
+      dstIdx,
+      shipCode,
+      departureTurn: route.departureTurn,
+      travelTicks: route.travelTicks,
+      metal: route.cargo.metal,
+      mineral: route.cargo.mineral,
+      energy: route.cargo.energy,
+      food: route.cargo.food,
+    });
+  }
+
   const share = compactShareMetadata(shareMetadata);
-  return share ? { planets, research, planetLanes, share } : { planets, research, planetLanes };
+  return share
+    ? { planets, research, planetLanes, tradeRoutes, share }
+    : { planets, research, planetLanes, tradeRoutes };
 }
 
 function extractCompactEntries(items: Array<{ itemId: string; quantity: number; turnsRemaining: number; status?: string; queuedTurn?: number; startTurn?: number; completionTurn?: number; eta?: number | null; isWait?: boolean; isAutoWait?: boolean; allowShortfall?: boolean }>): CompactLanePlan {
@@ -831,7 +941,9 @@ function encodeCompactSharePlan(plan: CompactSharePlan): string {
   plan.planetLanes.forEach((planet) => {
     COMPACT_PLAN_LANES.forEach((laneId) => writeCompactLanePlan(writer, planet[laneId]));
   });
-  writeBinaryShare(writer, plan.share);
+  const hasRoutes = plan.tradeRoutes.length > 0;
+  writeBinaryShare(writer, plan.share, hasRoutes ? COMPACT_HAS_TRADE_ROUTES : 0);
+  if (hasRoutes) writeCompactTradeRoutes(writer, plan.tradeRoutes);
   return `${COMPACT_SHARE_PREFIX}${bytesToBase64Url(writer.toUint8Array())}`;
 }
 
@@ -858,14 +970,15 @@ function decodeCompactShareSnapshot(encoded: string): GameSnapshot | null {
         colonist: readCompactLanePlan(reader),
       };
     });
-    const share = readBinaryShare(reader);
+    const { share, hasTradeRoutes } = readCompactShareHeader(reader);
+    const tradeRoutes = hasTradeRoutes ? readCompactTradeRoutes(reader) : [];
 
     if (!reader.done()) {
       console.warn('[URL State] Compact share has trailing bytes');
       return null;
     }
 
-    const cmds = compactPlanToCommands(planets, research, planetLanes);
+    const cmds = compactPlanToCommands(planets, research, planetLanes, tradeRoutes);
     const snapshot: GameSnapshot = {
       v: STATE_VERSION_V4,
       planets,
@@ -877,6 +990,46 @@ function decodeCompactShareSnapshot(encoded: string): GameSnapshot | null {
     console.warn('[URL State] Compact share decode failed:', error);
     return null;
   }
+}
+
+function writeCompactTradeRoutes(writer: BinaryWriter, routes: CompactTradeRouteEntry[]): void {
+  if (routes.length > MAX_COMPACT_TRADE_ROUTES) {
+    throw new Error(`Too many compact trade routes: ${routes.length}`);
+  }
+  writer.writeVarint(routes.length);
+  for (const route of routes) {
+    writer.writeVarint(route.srcIdx);
+    writer.writeVarint(route.dstIdx);
+    writer.writeVarint(route.shipCode);
+    writer.writeVarint(route.departureTurn);
+    writer.writeVarint(route.travelTicks);
+    writer.writeVarint(route.metal);
+    writer.writeVarint(route.mineral);
+    writer.writeVarint(route.energy);
+    writer.writeVarint(route.food);
+  }
+}
+
+function readCompactTradeRoutes(reader: BinaryReader): CompactTradeRouteEntry[] {
+  const count = reader.readVarint();
+  if (count > MAX_COMPACT_TRADE_ROUTES) {
+    throw new Error(`Too many compact trade routes: ${count}`);
+  }
+  const routes: CompactTradeRouteEntry[] = [];
+  for (let i = 0; i < count; i++) {
+    routes.push({
+      srcIdx: reader.readVarint(),
+      dstIdx: reader.readVarint(),
+      shipCode: reader.readVarint(),
+      departureTurn: reader.readVarint(),
+      travelTicks: reader.readVarint(),
+      metal: reader.readVarint(),
+      mineral: reader.readVarint(),
+      energy: reader.readVarint(),
+      food: reader.readVarint(),
+    });
+  }
+  return routes;
 }
 
 function writeCompactLanePlan(writer: BinaryWriter, entries: CompactLanePlan): void {
@@ -929,7 +1082,8 @@ function readCompactLanePlan(reader: BinaryReader): CompactLanePlan {
 function compactPlanToCommands(
   planets: V2CompactPlanetConfig[],
   research: CompactLanePlan,
-  planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>
+  planetLanes: Array<Record<'building' | 'ship' | 'colonist', CompactLanePlan>>,
+  tradeRoutes: CompactTradeRouteEntry[] = []
 ): V2CommandType[] {
   const cmds: V2CommandType[] = [];
   appendCompactResearchCommands(cmds, research);
@@ -940,6 +1094,20 @@ function compactPlanToCommands(
   planetLanes.forEach((lanes, planetIdx) => {
     COMPACT_PLAN_LANES.forEach((laneId) => appendCompactLaneCommands(cmds, planetIdx, laneId, lanes[laneId]));
   });
+  for (const route of tradeRoutes) {
+    cmds.push([
+      'tr',
+      route.srcIdx,
+      route.dstIdx,
+      route.shipCode,
+      route.departureTurn,
+      route.travelTicks,
+      route.metal,
+      route.mineral,
+      route.energy,
+      route.food,
+    ]);
+  }
   return cmds;
 }
 
@@ -1081,8 +1249,16 @@ function writeBinaryCommand(writer: BinaryWriter, command: CommandType): void {
       break;
     }
     case 's':
-    case 'x': {
+    case 'x':
+    case 'dp':
+    case 'tc': {
       writer.writeVarint(command[1] as number);
+      break;
+    }
+    case 'tr': {
+      for (let idx = 1; idx <= 9; idx++) {
+        writer.writeVarint(command[idx] as number);
+      }
       break;
     }
     case 'qr': {
@@ -1133,13 +1309,34 @@ function readBinaryCommand(reader: BinaryReader): V2CommandType {
       return ['xa'];
     case 'x':
       return ['x', reader.readVarint()];
+    case 'dp':
+      return ['dp', reader.readVarint()];
+    case 'tr':
+      return [
+        'tr',
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+        reader.readVarint(),
+      ];
+    case 'tc':
+      return ['tc', reader.readVarint()];
     default:
       throw new Error(`Unsupported binary command type: ${type}`);
   }
 }
 
-function writeBinaryShare(writer: BinaryWriter, share: V2ShareMetadata | undefined): void {
-  let flags = 0;
+function writeBinaryShare(
+  writer: BinaryWriter,
+  share: V2ShareMetadata | undefined,
+  extraFlags: number = 0
+): void {
+  let flags = extraFlags;
   if (share?.n) flags |= SHARE_HAS_NAME;
   if (share?.a) flags |= SHARE_HAS_AUTHOR;
   if (share?.t) flags |= SHARE_HAS_TIME;
@@ -1147,6 +1344,23 @@ function writeBinaryShare(writer: BinaryWriter, share: V2ShareMetadata | undefin
   if (share?.n) writer.writeString(share.n);
   if (share?.a) writer.writeString(share.a);
   if (share?.t) writer.writeString(share.t);
+}
+
+function readCompactShareHeader(reader: BinaryReader): {
+  share: V2ShareMetadata | undefined;
+  hasTradeRoutes: boolean;
+} {
+  const flags = reader.readByte();
+  if ((flags & ~COMPACT_SHARE_FLAG_MASK) !== 0) throw new Error(`Unknown share flags: ${flags}`);
+  const share: V2ShareMetadata = {};
+  if (flags & SHARE_HAS_NAME) share.n = reader.readString();
+  if (flags & SHARE_HAS_AUTHOR) share.a = reader.readString();
+  if (flags & SHARE_HAS_TIME) share.t = reader.readString();
+  const hasShare = (flags & SHARE_FLAG_MASK) !== 0;
+  return {
+    share: hasShare ? share : undefined,
+    hasTradeRoutes: (flags & COMPACT_HAS_TRADE_ROUTES) !== 0,
+  };
 }
 
 function readBinaryShare(reader: BinaryReader): V2ShareMetadata | undefined {
@@ -1461,6 +1675,8 @@ export function replayCommands(
   let seqCounter = 0;
   // maps seqId → deterministic entry ID used on replay
   const seqToEntryId = new Map<number, string>();
+  // maps trade route seqId → live route id (tr_N assigned on replay)
+  const tradeSeqToRouteId = new Map<number, string>();
 
   // Per-planet batch management: open a batch on first queue command for each planet,
   // flush it before any repackQueue call (r commands), close all at the end.
@@ -1710,6 +1926,45 @@ export function replayCommands(
             planetBatchOpen.delete(planetId);
             try { gameState = removePlanet(gameState, planetId); } catch { /* skip invalid */ }
           }
+          break;
+        }
+
+        case 'tr': {
+          flushAllBatches();
+          const [
+            ,
+            srcIdx,
+            dstIdx,
+            shipCode,
+            departureTurn,
+            travelTicks,
+            metal,
+            mineral,
+            energy,
+            food,
+          ] = cmd as ['tr', number, number, number, number, number, number, number, number, number];
+          const srcId = getPlanetId(srcIdx);
+          const dstId = getPlanetId(dstIdx);
+          const trSeq = ++seqCounter;
+          if (!srcId || !dstId) break;
+          const params: CreateTradeRouteParams = {
+            shipId: TRADE_SHIP_DEC[shipCode] ?? 'freighter',
+            sourcePlanetId: srcId,
+            destinationPlanetId: dstId,
+            departureTurn,
+            travelTicks: Math.max(1, travelTicks),
+            cargo: { metal, mineral, energy, food },
+          };
+          gameState = createTradeRoute(gameState, params);
+          const created = gameState.tradeRoutes[gameState.tradeRoutes.length - 1];
+          if (created) tradeSeqToRouteId.set(trSeq, created.id);
+          break;
+        }
+
+        case 'tc': {
+          flushAllBatches();
+          const routeId = tradeSeqToRouteId.get(cmd[1] as number);
+          if (routeId) gameState = cancelTradeRoute(gameState, routeId);
           break;
         }
 

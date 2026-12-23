@@ -19,8 +19,11 @@ import {
   planPlanetExpansion,
   getLocalResearchGateForItem,
   refreshLocalResearchGates,
+  createTradeRoute,
+  cancelTradeRoute,
   type GameState,
   type ExtendedPlanetState,
+  type CreateTradeRouteParams,
 } from "../lib/game/gameState";
 import {
   getPlanetSummary,
@@ -87,6 +90,7 @@ import {
 // UI Components
 import { HorizontalTimeline } from "../components/HorizontalTimeline";
 import { PlanetDashboard } from "../components/PlanetDashboard";
+import { TradePanel } from "../components/TradePanel";
 import { TabbedLaneDisplay } from "../components/QueueDisplay/TabbedLaneDisplay";
 import { TabbedItemGrid } from "../components/LaneBoard/TabbedItemGrid";
 import { WarningsPanel } from "../components/WarningsPanel";
@@ -135,6 +139,9 @@ import {
   saveSharedLink,
 } from "../lib/persistence/savesDb";
 import { buildSaveSummary, buildSaveSummaryFromConfigs } from "../lib/persistence/saveSummary";
+import { submitBuildLog } from "../lib/buildlog/client";
+
+const APP_VERSION = "0.2.101";
 
 type LoadedGameSnapshot = NonNullable<ReturnType<typeof loadStateFromURL>>;
 type RestoreOptions = { shared?: boolean };
@@ -193,6 +200,8 @@ interface UndoSnapshot {
   planetId: string;
   planStart: PlanetState | null;
   research: GameState["globalResearch"];
+  tradeRoutes: GameState["tradeRoutes"];
+  nextTradeRouteId: number;
   history: CommandHistoryCheckpoint;
   viewTurn: number;
 }
@@ -477,6 +486,7 @@ export default function Home() {
   }, [activeShareMetadata]);
   // Transient toast message; null when nothing to show. Auto-clears after 3s.
   const [toast, setToast] = useState<string | null>(null);
+  const [isTradePanelOpen, setIsTradePanelOpen] = useState(false);
   const [pendingCancellation, setPendingCancellation] = useState<{
     laneId: "building" | "ship" | "colonist" | "research";
     entry: LaneEntry;
@@ -640,6 +650,28 @@ export default function Home() {
 
     return () => clearAutosaveTimer(autosaveTimerRef);
   }, [gameState, commandHistory, activeShareMetadata]);
+
+  // Discreetly log qualifying plans to the write-only Lupus collector after 30s idle.
+  useEffect(() => {
+    if (!isMounted || restoreInProgressRef.current) return;
+    if (commandHistory.getCommands().length === 0) return;
+
+    const timer = setTimeout(() => {
+      if (restoreInProgressRef.current) return;
+      try {
+        const encoded = encodeCompactShareState(gameState, activeShareMetadata);
+        void submitBuildLog(gameState, encoded, {
+          name: activeShareMetadata?.name,
+          author: activeShareMetadata?.author,
+          appVersion: APP_VERSION,
+        });
+      } catch {
+        // Ignore encoding failures for background logging.
+      }
+    }, 30_000);
+
+    return () => clearTimeout(timer);
+  }, [isMounted, gameState, commandHistory, activeShareMetadata]);
 
   // Memoize currentState to ensure React detects changes when viewTurn changes.
   // gameState is intentionally a dep so queue mutations re-run getStateAtTurn —
@@ -1511,6 +1543,8 @@ export default function Home() {
           planetId: currentPlanetId,
           planStart: start ? cloneState(start) : null,
           research: gameState.globalResearch,
+          tradeRoutes: gameState.tradeRoutes,
+          nextTradeRouteId: gameState.nextTradeRouteId,
           history: commandHistory.checkpoint(),
           viewTurn,
         },
@@ -1531,7 +1565,15 @@ export default function Home() {
     const entry = undoStackRef.current.pop();
     bumpUndo();
     if (!entry) return;
-    const { planetId, planStart, research, history, viewTurn: turn } = entry.snapshot;
+    const {
+      planetId,
+      planStart,
+      research,
+      tradeRoutes,
+      nextTradeRouteId,
+      history,
+      viewTurn: turn,
+    } = entry.snapshot;
     const planet = gameState.planets.get(planetId);
     if (planet?.timeline && planStart) new GameController(planet, planet.timeline).restorePlanStart(planStart);
     commandHistory.restore(history);
@@ -1540,12 +1582,40 @@ export default function Home() {
       const existing = planets.get(planetId);
       const restored = existing?.timeline?.getStateAtTurn(turn);
       if (existing && restored) planets.set(planetId, withPlanetMetadata(restored, existing));
-      return refreshLocalResearchGates({ ...prev, planets, globalResearch: research });
+      return refreshLocalResearchGates({
+        ...prev,
+        planets,
+        globalResearch: research,
+        tradeRoutes,
+        nextTradeRouteId,
+      });
     });
     setViewTurn(turn);
     setPlanCheck(null);
     setError(null);
   }, [gameState, commandHistory, bumpUndo]);
+
+  const handleCreateTradeRoute = useCallback(
+    (params: CreateTradeRouteParams) => {
+      const srcIdx = getPlanetIndex(gameState, params.sourcePlanetId);
+      const dstIdx = getPlanetIndex(gameState, params.destinationPlanetId);
+      if (srcIdx < 0 || dstIdx < 0) return;
+      rememberForUndo("Adding trade route");
+      const routeId = `tr_${gameState.nextTradeRouteId}`;
+      commandHistory.recordTradeRoute(srcIdx, dstIdx, routeId, params);
+      setGameState((prev) => createTradeRoute(prev, params));
+    },
+    [gameState, commandHistory, rememberForUndo],
+  );
+
+  const handleCancelTradeRoute = useCallback(
+    (routeId: string) => {
+      rememberForUndo("Cancelling trade route");
+      commandHistory.recordCancelTradeRoute(routeId);
+      setGameState((prev) => cancelTradeRoute(prev, routeId));
+    },
+    [commandHistory, rememberForUndo],
+  );
 
   /**
    * Applies a planet queue change, then asks the player before keeping one that adds problems
@@ -2581,6 +2651,11 @@ export default function Home() {
         commands,
         activeShareMetadata,
       );
+      void submitBuildLog(gameState, encoded, {
+        name: activeShareMetadata?.name,
+        author: activeShareMetadata?.author,
+        appVersion: APP_VERSION,
+      });
       const summary = buildSaveSummary(encoded);
       return { encoded, summary };
     } catch {
@@ -2593,10 +2668,16 @@ export default function Home() {
       const commands = commandHistory.getCommands();
       if (commands.length === 0) return null;
 
+      const resolvedMetadata = metadata ?? activeShareMetadata;
       const encoded = encodeCompactShareState(
         gameState,
-        metadata ?? activeShareMetadata,
+        resolvedMetadata,
       );
+      void submitBuildLog(gameState, encoded, {
+        name: resolvedMetadata?.name,
+        author: resolvedMetadata?.author,
+        appVersion: APP_VERSION,
+      });
       lastAppliedShareRef.current = encoded;
       const url = buildCompactShareURL(encoded);
       if (typeof window !== "undefined") {
@@ -2895,6 +2976,20 @@ export default function Home() {
               )}
             </div>
 
+            {gameState.planets.size >= 2 && (
+              <div className="mt-3">
+                <TradePanel
+                  gameState={gameState}
+                  viewTurn={viewTurn}
+                  isOpen={isTradePanelOpen}
+                  onToggle={() => setIsTradePanelOpen((open) => !open)}
+                  onCreateRoute={handleCreateTradeRoute}
+                  onCancelRoute={handleCancelTradeRoute}
+                  onTurnClick={setViewTurn}
+                />
+              </div>
+            )}
+
             {/* Workbench — one lane switcher drives both the catalog and the queue */}
             <main className="pb-10 pt-6">
               {!isPlanetViewAvailable ? (
@@ -2974,7 +3069,7 @@ export default function Home() {
 
         <footer className="mt-auto border-t border-filament/70">
           <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4 px-4 py-4 text-xs text-ink-3 md:px-6">
-            <span>v0.2.100</span>
+            <span>v{APP_VERSION}</span>
             <button
               type="button"
               className="btn btn-ghost btn-sm"

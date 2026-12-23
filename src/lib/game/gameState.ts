@@ -22,6 +22,19 @@ import {
   type ExpansionTravelChoice,
   getExpansionTravelTime,
 } from '../constants/travel';
+import {
+  type TradeRoute,
+  type TradeCargo,
+  type CreateTradeRouteParams,
+  getCargoCapacity,
+  validateCargo,
+  validateTravelTicks,
+  computeArrivalTurn,
+  TRADE_SHIP_IDS,
+  TIMELINE_LENGTH,
+} from './tradeRoutes';
+
+export type { CreateTradeRouteParams };
 
 // ============================================================================
 // Types
@@ -61,6 +74,8 @@ export interface GameState {
   };
   nextPlanetId: number;
   maxPlanets: number;
+  tradeRoutes: TradeRoute[];
+  nextTradeRouteId: number;
 }
 
 // Extended PlanetState with additional fields
@@ -518,6 +533,212 @@ function reapplyExpansionConsumptions(gameState: GameState): GameState {
   return nextState;
 }
 
+// ============================================================================
+// Trade route helpers
+// ============================================================================
+
+function getPlanetMaxTurn(planet: ExtendedPlanetState): number {
+  const totalTurns = planet.timeline?.getTotalTurns() ?? TIMELINE_LENGTH;
+  return planet.startTurn + totalTurns - 1;
+}
+
+function validateRouteSourceResources(
+  gameState: GameState,
+  source: ExtendedPlanetState,
+  params: CreateTradeRouteParams,
+  errors: string[],
+): void {
+  if (!source.timeline) return;
+  const depState = source.timeline.getStateAtTurn(params.departureTurn);
+  const available = depState?.completedCounts?.[params.shipId] ?? 0;
+
+  if (available < 1) {
+    errors.push(`No ${params.shipId} available on turn ${params.departureTurn}`);
+  } else {
+    // Ensure departing earlier does not starve a later already-scheduled route.
+    const laterConflict = gameState.tradeRoutes.find(
+      (route) =>
+        !route.cancelled &&
+        route.sourcePlanetId === params.sourcePlanetId &&
+        route.shipId === params.shipId &&
+        route.departureTurn > params.departureTurn &&
+        (source.timeline?.getStateAtTurn(route.departureTurn)?.completedCounts?.[params.shipId] ?? 0) < 1,
+    );
+    if (laterConflict) {
+      errors.push(
+        `No spare ${params.shipId} on turn ${params.departureTurn} without starving route at turn ${laterConflict.departureTurn}`,
+      );
+    }
+  }
+
+  const stocks = depState?.stocks;
+  const checks: Array<[keyof TradeCargo, number]> = [
+    ['metal', stocks?.metal ?? 0],
+    ['mineral', stocks?.mineral ?? 0],
+    ['food', stocks?.food ?? 0],
+    ['energy', stocks?.energy ?? 0],
+  ];
+  for (const [res, have] of checks) {
+    if (params.cargo[res] > have) {
+      errors.push(`Insufficient ${res} at departure (need ${params.cargo[res].toLocaleString()}, have ${have.toLocaleString()})`);
+    }
+  }
+}
+
+/** Validate a proposed cargo ship trade route before creating it. */
+export function validateTradeRoute(
+  gameState: GameState,
+  params: CreateTradeRouteParams,
+): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+
+  if (!TRADE_SHIP_IDS.includes(params.shipId)) {
+    errors.push(`${params.shipId} is not a trade ship`);
+    return { valid: false, errors };
+  }
+
+  const cap = getCargoCapacity(params.shipId);
+  if (!cap) {
+    errors.push(`Cargo capacity not defined for ${params.shipId}`);
+    return { valid: false, errors };
+  }
+
+  const travelError = validateTravelTicks(params.travelTicks);
+  if (travelError) errors.push(travelError);
+
+  const cargoResult = validateCargo(params.cargo, cap);
+  if (!cargoResult.valid) errors.push(...cargoResult.errors);
+
+  if (params.sourcePlanetId === params.destinationPlanetId) {
+    errors.push('Source and destination must be different planets');
+  }
+
+  const source = gameState.planets.get(params.sourcePlanetId);
+  const dest = gameState.planets.get(params.destinationPlanetId);
+  if (!source) errors.push('Source planet not found');
+  if (!dest) errors.push('Destination planet not found');
+
+  if (source && params.departureTurn < source.startTurn) {
+    errors.push(`Departure turn (${params.departureTurn}) is before source planet start (${source.startTurn})`);
+  }
+  if (source && params.departureTurn > getPlanetMaxTurn(source)) {
+    errors.push(`Departure turn (${params.departureTurn}) exceeds source timeline (${getPlanetMaxTurn(source)})`);
+  }
+
+  if (!travelError) {
+    const arrivalTurn = computeArrivalTurn(params.departureTurn, params.travelTicks);
+    if (dest && arrivalTurn < dest.startTurn) {
+      errors.push(`Arrival turn (${arrivalTurn}) is before destination planet start (${dest.startTurn})`);
+    }
+    if (dest && arrivalTurn > getPlanetMaxTurn(dest)) {
+      errors.push(`Arrival turn (${arrivalTurn}) exceeds destination timeline (${getPlanetMaxTurn(dest)})`);
+    }
+  }
+
+  if (source) validateRouteSourceResources(gameState, source, params, errors);
+  return { valid: errors.length === 0, errors };
+}
+
+/** Create a cargo trade route and reapply all timelines deterministically. */
+export function createTradeRoute(
+  gameState: GameState,
+  params: CreateTradeRouteParams,
+): GameState {
+  const travelTicks = Math.max(1, Math.floor(params.travelTicks));
+  const arrivalTurn = computeArrivalTurn(params.departureTurn, travelTicks);
+  const route: TradeRoute = {
+    id: `tr_${gameState.nextTradeRouteId}`,
+    shipId: params.shipId,
+    sourcePlanetId: params.sourcePlanetId,
+    destinationPlanetId: params.destinationPlanetId,
+    departureTurn: params.departureTurn,
+    travelTicks,
+    arrivalTurn,
+    cargo: { ...params.cargo },
+    cancelled: false,
+  };
+
+  return refreshLocalResearchGates({
+    ...gameState,
+    tradeRoutes: [...gameState.tradeRoutes, route],
+    nextTradeRouteId: gameState.nextTradeRouteId + 1,
+  });
+}
+
+/** Mark an active trade route cancelled and rebuild planet timelines. */
+export function cancelTradeRoute(gameState: GameState, routeId: string): GameState {
+  const route = gameState.tradeRoutes.find((entry) => entry.id === routeId);
+  if (!route || route.cancelled) return gameState;
+
+  return refreshLocalResearchGates({
+    ...gameState,
+    tradeRoutes: gameState.tradeRoutes.map((entry) =>
+      entry.id === routeId ? { ...entry, cancelled: true } : entry,
+    ),
+  });
+}
+
+function pruneInvalidTradeRoutes(gameState: GameState): GameState {
+  const valid = gameState.tradeRoutes.filter((route) => {
+    if (route.cancelled) return true;
+    const source = gameState.planets.get(route.sourcePlanetId);
+    const dest = gameState.planets.get(route.destinationPlanetId);
+    if (!source?.timeline || !dest?.timeline) return false;
+    if (route.departureTurn < source.startTurn || route.departureTurn > getPlanetMaxTurn(source)) return false;
+    if (route.arrivalTurn < dest.startTurn || route.arrivalTurn > getPlanetMaxTurn(dest)) return false;
+    return true;
+  });
+
+  if (valid.length === gameState.tradeRoutes.length) return gameState;
+  return { ...gameState, tradeRoutes: valid };
+}
+
+function applyRouteToTimelines(gameState: GameState, route: TradeRoute): GameState {
+  const source = gameState.planets.get(route.sourcePlanetId);
+  const dest = gameState.planets.get(route.destinationPlanetId);
+  if (!source?.timeline || !dest?.timeline) return gameState;
+
+  source.timeline.mutateAtTurn(route.departureTurn, (state) => {
+    for (const [res, amount] of Object.entries(route.cargo) as [keyof TradeCargo, number][]) {
+      if (amount > 0) state.stocks[res] = (state.stocks[res] ?? 0) - amount;
+    }
+    const cur = state.completedCounts[route.shipId] ?? 0;
+    state.completedCounts[route.shipId] = Math.max(0, cur - 1);
+    if (state.completedCounts[route.shipId] === 0) delete state.completedCounts[route.shipId];
+  });
+
+  const srcTurn = source.currentTurn ?? source.startTurn;
+  const refreshedSource = withPlanetMetadata(source.timeline.getStateAtTurn(srcTurn) ?? source, source);
+
+  dest.timeline.mutateAtTurn(route.arrivalTurn, (state) => {
+    for (const [res, amount] of Object.entries(route.cargo) as [keyof TradeCargo, number][]) {
+      if (amount > 0) state.stocks[res] = (state.stocks[res] ?? 0) + amount;
+    }
+    state.completedCounts[route.shipId] = (state.completedCounts[route.shipId] ?? 0) + 1;
+  });
+
+  const dstTurn = dest.currentTurn ?? dest.startTurn;
+  const refreshedDest = withPlanetMetadata(dest.timeline.getStateAtTurn(dstTurn) ?? dest, dest);
+
+  const planets = new Map(gameState.planets);
+  planets.set(route.sourcePlanetId, refreshedSource);
+  planets.set(route.destinationPlanetId, refreshedDest);
+  return { ...gameState, planets };
+}
+
+/** Reapply all active trade routes in chronological departure order. */
+export function reapplyTradeRoutes(gameState: GameState): GameState {
+  let nextState = pruneInvalidTradeRoutes(gameState);
+  const active = nextState.tradeRoutes
+    .filter((route) => !route.cancelled)
+    .sort((a, b) => a.departureTurn - b.departureTurn);
+
+  for (const route of active) {
+    nextState = applyRouteToTimelines(nextState, route);
+  }
+  return nextState;
+}
+
 function resetWorkItemForStart(
   item: WorkItem,
   startTurn: number,
@@ -594,6 +815,8 @@ export function createInitialGameState(): GameState {
     globalResearch: createInitialGlobalResearchState(),
     nextPlanetId: 2,
     maxPlanets: STARTING_PLANET_LIMIT,
+    tradeRoutes: [],
+    nextTradeRouteId: 1,
   };
 }
 
@@ -751,11 +974,12 @@ export function updatePlanetConfig(
 
   const newPlanets = new Map(gameState.planets);
   newPlanets.set(planetId, updatedPlanet);
-  return {
+  const nextState: GameState = {
     ...gameState,
     planets: newPlanets,
     currentPlanetId: planetId,
   };
+  return nextState.tradeRoutes.length > 0 ? refreshLocalResearchGates(nextState) : nextState;
 }
 
 export function refreshLocalResearchGates(gameState: GameState): GameState {
@@ -799,10 +1023,11 @@ export function refreshLocalResearchGates(gameState: GameState): GameState {
     newPlanets.set(planetId, refreshedPlanet);
   }
 
-  return reapplyExpansionConsumptions({
+  const afterExpansions = reapplyExpansionConsumptions({
     ...gameState,
     planets: newPlanets,
   });
+  return reapplyTradeRoutes(afterExpansions);
 }
 
 /**
@@ -862,5 +1087,7 @@ export function resetToHomeworld(gameState: GameState): GameState {
     currentPlanetId: 'planet-1',
     globalResearch: createInitialGlobalResearchState(),
     nextPlanetId: 2,
+    tradeRoutes: [],
+    nextTradeRouteId: 1,
   };
 }

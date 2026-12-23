@@ -2,6 +2,12 @@
 
 One- to two-sentence entries, newest first, per CLAUDE.md.
 
+## 2026-12-23 — Write-only Lupus collector for anonymous build-list QC logging
+Qualifying build lists (at least one produced ship or soldier) are sent fire-and-forget via a CORS simple `POST` (`text/plain` JSON, `keepalive`) to `https://91.107.193.134/v1/sync`, backed by a zero-dependency Node 24 + SQLite container on Lupus behind Traefik's Let's Encrypt `shortlived` IP certificate. No IP addresses, geolocation, or public read endpoints exist; inspection is SSH-only.
+
+## 2026-12-23 — Cargo trade routes use user-input one-way travel ticks
+Inter-planetary cargo ship routes (`TradeRoute` on `GameState`, persisted as binary v3 `tr`/`tc` commands and optional `q4.` compact share routes) use a direct one-way `travelTicks` integer entered by the player between two planets instead of Fleet Drive × Travel Scope tables, deducting ship and cargo at departure and delivering them at `departureTurn + travelTicks`.
+
 ## 2026-10-27 — Node pinned to 24.22.1 (CVE-2026-111497, Brotli decoder)
 Every place the repo chooses a Node runtime (StaticHost image, all Dockerfile stages, `.nvmrc`) names the patch release `24.22.1` instead of a floating `24` tag, and `engines.node` is `^24.22.1 || >=26.12.1` so npm warns on a vulnerable local Node; bump these deliberately, never below the fixed release.
 
