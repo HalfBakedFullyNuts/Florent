@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { BuildListSelector } from '../BuildListSelector';
 import {
+  clearBuildListCache,
   deleteHistoryEntry,
   deleteSave,
   deleteSharedLink,
@@ -12,6 +13,7 @@ import {
 } from '../../lib/persistence/savesDb';
 
 vi.mock('../../lib/persistence/savesDb', () => ({
+  clearBuildListCache: vi.fn(),
   deleteHistoryEntry: vi.fn(),
   deleteSave: vi.fn(),
   deleteSharedLink: vi.fn(),
@@ -104,6 +106,7 @@ describe('BuildListSelector', () => {
     vi.mocked(listSaves).mockResolvedValue([ownList]);
     vi.mocked(listShared).mockResolvedValue([sharedList]);
     vi.mocked(listHistory).mockResolvedValue([]);
+    vi.mocked(clearBuildListCache).mockResolvedValue(undefined);
     vi.mocked(deleteSave).mockResolvedValue(undefined);
     vi.mocked(deleteSharedLink).mockResolvedValue(undefined);
     vi.mocked(deleteHistoryEntry).mockResolvedValue(undefined);
@@ -218,6 +221,26 @@ describe('BuildListSelector', () => {
 
     await waitFor(() => expect(deleteHistoryEntry).toHaveBeenCalledWith(42));
     expect(deleteSave).not.toHaveBeenCalled();
+  });
+
+  test('clears old cached build lists while keeping named saves', async () => {
+    vi.mocked(listHistory).mockResolvedValue([ownHistory]);
+    render(<BuildListSelector onRestore={vi.fn()} />);
+
+    await waitForListsLoaded();
+    fireEvent.click(screen.getByRole('button', { name: /clear cache/i }));
+
+    await waitFor(() => expect(clearBuildListCache).toHaveBeenCalledTimes(1));
+    expect(deleteSave).not.toHaveBeenCalled();
+  });
+
+  test('disables clear cache when only named saves exist', async () => {
+    vi.mocked(listShared).mockResolvedValue([]);
+    vi.mocked(listHistory).mockResolvedValue([]);
+    render(<BuildListSelector onRestore={vi.fn()} />);
+
+    await waitForListsLoaded();
+    expect(screen.getByRole('button', { name: /clear cache/i })).toBeDisabled();
   });
 });
 

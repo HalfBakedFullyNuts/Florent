@@ -4,7 +4,12 @@
  */
 
 import type { PlanetState, ItemDefinition } from '../engine/types';
-import { STARTING_STATE, HOMEWORLD_STARTING_SCIENTISTS, STARTING_PLANET_LIMIT } from '../rules/constants';
+import {
+  STARTING_STATE,
+  HOMEWORLD_STARTING_SCIENTISTS,
+  HOMEWORLD_STARTING_SOLDIERS,
+  STARTING_PLANET_LIMIT,
+} from '../rules/constants';
 
 export interface SeedConfig {
   stocks?: {
@@ -186,7 +191,7 @@ export function createStandardStart(defs: Record<string, ItemDefinition>): Plane
     },
     population: {
       workersTotal: 30000,
-      soldiers: 0,
+      soldiers: HOMEWORLD_STARTING_SOLDIERS,
       scientists: HOMEWORLD_STARTING_SCIENTISTS,
     },
     structures: {
@@ -198,8 +203,8 @@ export function createStandardStart(defs: Record<string, ItemDefinition>): Plane
       // Houses the homeworld's starting scientists
       research_lab: 1,
       spy_centre: 1,
-      // Ships of the three starting fleets. Fleet cargo (1000 soldiers, 5000 workers) is not
-      // simulated until fleets exist as their own model.
+      // Ships of the three starting fleets. Starting 1,000 soldiers are counted in homeworld
+      // population; fleet worker cargo (5,000 workers) is not simulated until fleets have a model.
       outpost_ship: 1,
       scout: 1,
       freighter: 1,

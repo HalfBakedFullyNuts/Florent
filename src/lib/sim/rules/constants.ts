@@ -52,8 +52,9 @@ export const STARTING_STATE = {
   },
 } as const;
 
-// Homeworld-only starting bonus (colonies start with 0 scientists)
+// Homeworld-only starting bonuses (colonies start with 0 scientists and 0 soldiers)
 export const HOMEWORLD_STARTING_SCIENTISTS = 250;
+export const HOMEWORLD_STARTING_SOLDIERS = 1000;
 export const STARTING_RESEARCH_POINTS = 100; // seeds the empire-wide research pool
 export const STARTING_PLANET_LIMIT = 6; // planets allowed before any PL research
 export const STARTING_QUEUE_LENGTH = 4; // QL4 is free; QL research raises it (display only)

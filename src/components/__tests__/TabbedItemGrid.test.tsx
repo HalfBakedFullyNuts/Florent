@@ -130,4 +130,33 @@ describe('TabbedItemGrid column alignment', () => {
       expect(track.className).toContain('md:col-span-full');
     }
   });
+
+  test('orders deep research prerequisite chains beyond 20 steps without collapsing', () => {
+    const chain: Record<string, any> = {};
+    for (let i = 1; i <= 30; i++) {
+      chain[`step_${i}`] = {
+        id: `step_${i}`,
+        name: `Step ${i}`,
+        lane: 'research',
+        durationTurns: 14,
+        costsPerUnit: { research_points: 1000 },
+        upkeepPerUnit: {},
+        prerequisites: i === 1 ? [] : [`step_${i - 1}`],
+      };
+    }
+
+    render(
+      <TabbedItemGrid
+        availableItems={chain}
+        onQueueItem={vi.fn()}
+        canQueueItem={() => ({ allowed: false, canQueueEventually: false })}
+        activeTab="research"
+      />
+    );
+
+    const names = screen.getAllByRole('listitem').map((row) => row.textContent ?? '');
+    expect(names[0]).toContain('Step 1');
+    expect(names[24]).toContain('Step 25');
+    expect(names[29]).toContain('Step 30');
+  });
 });

@@ -196,9 +196,14 @@ describe('Multi-Planet State Management', () => {
     // Note: addPlanet doesn't include metal_mine, mineral_extractor, or solar_generator
     // Those are only in createStandardStart (homeworld)
 
-    // Check starter population
+    // Check starter population and resources
     expect(mars!.population.workersTotal).toBe(12000);
     expect(mars!.population.workersIdle).toBe(12000);
+    expect(mars!.population.soldiers).toBe(0);
+    expect(mars!.stocks.metal).toBe(6000);
+    expect(mars!.stocks.mineral).toBe(4000);
+    expect(mars!.stocks.food).toBe(2000);
+    expect(mars!.stocks.energy).toBe(0);
 
     // Check abundances
     expect(mars!.abundance.metal).toBe(1.5);

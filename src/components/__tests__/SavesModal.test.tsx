@@ -3,6 +3,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { SavesModal } from '../SavesModal';
 import {
+  clearHistory,
+  clearShared,
+  deleteHistoryEntry,
   deleteSave,
   deleteSharedLink,
   listHistory,
@@ -16,6 +19,9 @@ import { decodeGameState, encodeGameState, getShareMetadataFromSnapshot } from '
 import type { PlanetConfig } from '../../lib/game/gameState';
 
 vi.mock('../../lib/persistence/savesDb', () => ({
+  clearHistory: vi.fn(),
+  clearShared: vi.fn(),
+  deleteHistoryEntry: vi.fn(),
   deleteSave: vi.fn(),
   deleteSharedLink: vi.fn(),
   listHistory: vi.fn(),
@@ -72,6 +78,9 @@ describe('SavesModal', () => {
     vi.mocked(listSaves).mockResolvedValue([ownedSave]);
     vi.mocked(listShared).mockResolvedValue([sharedList]);
     vi.mocked(listHistory).mockResolvedValue([]);
+    vi.mocked(clearHistory).mockResolvedValue(undefined);
+    vi.mocked(clearShared).mockResolvedValue(undefined);
+    vi.mocked(deleteHistoryEntry).mockResolvedValue(undefined);
     vi.mocked(saveSave).mockResolvedValue(undefined);
     vi.mocked(deleteSave).mockResolvedValue(undefined);
     vi.mocked(deleteSharedLink).mockResolvedValue(undefined);
@@ -137,6 +146,34 @@ describe('SavesModal', () => {
     expect(saved.summary.shareAuthor).toBeUndefined();
     const decoded = decodeGameState(saved.encoded);
     expect(decoded ? getShareMetadataFromSnapshot(decoded) : null).toBeNull();
+  });
+
+  test('clears all cached shared lists from the Shared tab', async () => {
+    renderModal();
+
+    fireEvent.click(await screen.findByRole('button', { name: /shared/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /clear shared/i }));
+
+    await waitFor(() => expect(clearShared).toHaveBeenCalledTimes(1));
+  });
+
+  test('clears auto-save history and removes individual history entries', async () => {
+    vi.mocked(listHistory).mockResolvedValue([
+      {
+        id: 7,
+        savedAt: new Date('2026-05-04T16:20:00Z').getTime(),
+        encoded: ownedEncoded,
+        summary: buildSaveSummary(ownedEncoded),
+      },
+    ]);
+    renderModal();
+
+    fireEvent.click(await screen.findByRole('button', { name: /history/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^remove$/i }));
+    await waitFor(() => expect(deleteHistoryEntry).toHaveBeenCalledWith(7));
+
+    fireEvent.click(screen.getByRole('button', { name: /clear history/i }));
+    await waitFor(() => expect(clearHistory).toHaveBeenCalledTimes(1));
   });
 });
 

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import {
+  clearBuildListCache,
   deleteHistoryEntry,
   deleteSave,
   deleteSharedLink,
@@ -34,6 +35,7 @@ export interface BuildListSelectorProps {
  */
 export function BuildListSelector({ onRestore, className }: BuildListSelectorProps) {
   const [recentLocalLists, setRecentLocalLists] = useState<HistoryRecord[]>([]);
+  const [totalHistoryCount, setTotalHistoryCount] = useState(0);
   const [ownLists, setOwnLists] = useState<SaveRecord[]>([]);
   const [sharedLists, setSharedLists] = useState<SharedRecord[]>([]);
   const [selectedKey, setSelectedKey] = useState('');
@@ -60,6 +62,7 @@ export function BuildListSelector({ onRestore, className }: BuildListSelectorPro
         })
         .slice(0, RECENT_LOCAL_LIMIT);
       setRecentLocalLists(recentOwnedHistory);
+      setTotalHistoryCount(history.length);
       setOwnLists(own);
       setSharedLists([...shared].sort((a, b) => b.openedAt - a.openedAt));
     } catch (e) {
@@ -133,6 +136,7 @@ export function BuildListSelector({ onRestore, className }: BuildListSelectorPro
   }, [options]);
 
   const ownListCount = recentLocalLists.length + ownLists.length;
+  const cachedCount = totalHistoryCount + sharedLists.length;
   const hasLists = ownListCount + sharedLists.length > 0;
   const listCountLabel = [
     formatCount(ownListCount, 'local'),
@@ -183,6 +187,27 @@ export function BuildListSelector({ onRestore, className }: BuildListSelectorPro
       setError((e as Error).message || 'Could not delete build list');
     }
   }, [refresh, selected]);
+
+  const handleClearCache = useCallback(async () => {
+    if (cachedCount === 0) return;
+    const summaryParts = [
+      formatCount(totalHistoryCount, 'auto-save'),
+      formatCount(sharedLists.length, 'shared list'),
+    ].filter(Boolean);
+    const scopeText = summaryParts.length > 0 ? ` (${summaryParts.join(' and ')})` : '';
+    if (!window.confirm(`Clear old build lists from cache${scopeText}? Your named saves will be kept.`)) return;
+
+    try {
+      await clearBuildListCache();
+      if (selected && selected.kind !== 'own') {
+        setSelectedKey('');
+      }
+      setIsMenuOpen(false);
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message || 'Could not clear build list cache');
+    }
+  }, [cachedCount, refresh, selected, sharedLists.length, totalHistoryCount]);
 
   const triggerTitle = selected ? selected.label : loading ? 'Scanning local build cache…' : hasLists ? 'Choose a build list' : 'No saved or shared lists yet';
   const triggerMeta = selected ? buildSelectedDescription(selected) : hasLists ? listCountLabel : 'Create a queue or open a shared link to fill this list';
@@ -244,6 +269,15 @@ export function BuildListSelector({ onRestore, className }: BuildListSelectorPro
         </button>
         <button type="button" onClick={handleDelete} disabled={!selected} className="btn btn-danger flex-1 sm:flex-none">
           Delete
+        </button>
+        <button
+          type="button"
+          onClick={handleClearCache}
+          disabled={cachedCount === 0 || loading}
+          className="btn btn-ghost flex-1 sm:flex-none"
+          title="Clear old auto-saves and cached shared build lists (keeps named saves)"
+        >
+          Clear cache
         </button>
         <button
           type="button"

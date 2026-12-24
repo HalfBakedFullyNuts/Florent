@@ -13,10 +13,13 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  clearHistory,
+  clearShared,
   listSaves,
   listHistory,
   listShared,
   saveSave,
+  deleteHistoryEntry,
   deleteSave,
   deleteSharedLink,
   renameSave,
@@ -113,6 +116,26 @@ export function SavesModal({ isOpen, onClose, getCurrentSnapshot, onRestore }: S
     await deleteSharedLink(id);
     await refresh();
   }, [refresh]);
+
+  const handleClearShared = useCallback(async () => {
+    if (shared.length === 0) return;
+    if (!confirm('Remove all cached shared lists from this device? Your named saves will be kept.')) return;
+    await clearShared();
+    await refresh();
+  }, [refresh, shared.length]);
+
+  const handleDeleteHistory = useCallback(async (id: number) => {
+    if (!confirm('Remove this auto-save from history?')) return;
+    await deleteHistoryEntry(id);
+    await refresh();
+  }, [refresh]);
+
+  const handleClearHistory = useCallback(async () => {
+    if (history.length === 0) return;
+    if (!confirm('Clear all auto-save history from this device? Your named saves will be kept.')) return;
+    await clearHistory();
+    await refresh();
+  }, [history.length, refresh]);
 
   const handleRename = useCallback(async () => {
     if (!renamingId || !renameValue.trim()) return;
@@ -302,9 +325,21 @@ export function SavesModal({ isOpen, onClose, getCurrentSnapshot, onRestore }: S
 
       {tab === 'shared' && (
         <section className="space-y-4">
-          <p className="text-sm text-ink-2">
-            Shared lists are cached from opened links only. Saving one as mine creates a separate owned copy on this device.
-          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-ink-2">
+              Shared lists are cached from opened links only. Saving one as mine creates a separate owned copy on this device.
+            </p>
+            <ActionButton
+              size="sm"
+              tone="danger"
+              className="self-start sm:shrink-0"
+              disabled={shared.length === 0 || loading}
+              onClick={handleClearShared}
+            >
+              <Trash2 aria-hidden="true" />
+              Clear shared
+            </ActionButton>
+          </div>
           {loading && <LoadingLine />}
           {!loading && shared.length === 0 && (
             <EmptyState>No shared lists opened yet. Open or paste a shared link and it will appear here.</EmptyState>
@@ -326,9 +361,21 @@ export function SavesModal({ isOpen, onClose, getCurrentSnapshot, onRestore }: S
 
       {tab === 'history' && (
         <section className="space-y-4">
-          <p className="text-sm text-ink-2">
-            Auto-save history is newest first and rolls off automatically after the recent entries.
-          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-ink-2">
+              Auto-save history is newest first and rolls off automatically after the recent entries.
+            </p>
+            <ActionButton
+              size="sm"
+              tone="danger"
+              className="self-start sm:shrink-0"
+              disabled={history.length === 0 || loading}
+              onClick={handleClearHistory}
+            >
+              <Trash2 aria-hidden="true" />
+              Clear history
+            </ActionButton>
+          </div>
           {loading && <LoadingLine />}
           {!loading && history.length === 0 && (
             <EmptyState>No auto-save history yet. Make a queue change and the safety net starts filling in.</EmptyState>
@@ -340,17 +387,26 @@ export function SavesModal({ isOpen, onClose, getCurrentSnapshot, onRestore }: S
                   <div className="text-sm font-semibold text-ink">{new Date(h.savedAt).toLocaleString()}</div>
                   <SummaryLine summary={h.summary} />
                 </div>
-                <ActionButton
-                  size="sm"
-                  className="sm:shrink-0"
-                  onClick={() => {
-                    onRestore(h.encoded, `Auto-save ${new Date(h.savedAt).toLocaleTimeString()}`, { shared: isSharedSummary(h.summary) });
-                    onClose();
-                  }}
-                >
-                  <FolderOpen aria-hidden="true" />
-                  Restore
-                </ActionButton>
+                <div className="flex flex-wrap gap-2 sm:shrink-0">
+                  <ActionButton
+                    size="sm"
+                    onClick={() => {
+                      onRestore(h.encoded, `Auto-save ${new Date(h.savedAt).toLocaleTimeString()}`, { shared: isSharedSummary(h.summary) });
+                      onClose();
+                    }}
+                  >
+                    <FolderOpen aria-hidden="true" />
+                    Restore
+                  </ActionButton>
+                  <ActionButton
+                    size="sm"
+                    tone="danger"
+                    onClick={() => handleDeleteHistory(h.id)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Remove
+                  </ActionButton>
+                </div>
               </li>
             ))}
           </ul>

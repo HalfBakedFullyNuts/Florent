@@ -21,6 +21,8 @@ import {
   planPlanetExpansion,
   getLocalResearchGateForItem,
   refreshLocalResearchGates,
+  syncLocalResearchGatesIfStale,
+  syncPlanetResearchGatesInPlace,
   type ExpansionMethod,
   type GameState,
   type ExtendedPlanetState,
@@ -38,10 +40,8 @@ import {
   type LaneEntry,
 } from "../lib/game/selectors";
 import {
-  validateAllQueueItems,
-  type QueueValidationResult,
-  getValidationMessage,
   getDependentQueueItems,
+  isPrereqSatisfiedInPlan,
   type DependentQueueItem,
 } from "../lib/game/validation";
 import { Timeline } from "../lib/game/state";
@@ -146,6 +146,9 @@ import {
   saveSharedLink,
 } from "../lib/persistence/savesDb";
 import { buildSaveSummary, buildSaveSummaryFromConfigs } from "../lib/persistence/saveSummary";
+import { BUILD_LOG_ENABLED, submitBuildLog } from "../lib/buildlog/client";
+
+const APP_VERSION = "0.2.106";
 
 type LoadedGameSnapshot = NonNullable<ReturnType<typeof loadStateFromURL>>;
 type RestoreOptions = { shared?: boolean };
@@ -438,9 +441,6 @@ export default function Home() {
     return { awoo: 0, aroo: 0 };
   });
   const [error, setError] = useState<string | null>(null);
-  const [queueValidation, setQueueValidation] = useState<
-    Map<string, QueueValidationResult>
-  >(new Map());
   const [showExportModal, setShowExportModal] = useState(false);
   const [showSavesModal, setShowSavesModal] = useState(false);
   const [exportSnapshot, setExportSnapshot] = useState<{
@@ -501,7 +501,6 @@ export default function Home() {
       localStorage.removeItem(WAIT_CODE_STAGE_STORAGE_KEY);
       localStorage.removeItem(EXTENDED_VIEW_STORAGE_KEY);
       localStorage.removeItem('ic_wait_code_counts');
-      setQueueValidation(new Map());
       setPendingCancellation(null);
       setCascadeWarnings([]);
       setError(null);
@@ -629,6 +628,27 @@ export default function Home() {
     return () => clearAutosaveTimer(autosaveTimerRef);
   }, [gameState, commandHistory, activeShareMetadata]);
 
+  // Discreetly log qualifying plans to the write-only Lupus collector after 30s idle.
+  useEffect(() => {
+    if (!BUILD_LOG_ENABLED || !isMounted || restoreInProgressRef.current) return;
+    if (commandHistory.getCommands().length === 0) return;
+
+    const timer = setTimeout(() => {
+      if (restoreInProgressRef.current) return;
+      try {
+        const encoded = encodeCompactShareState(gameState, activeShareMetadata);
+        void submitBuildLog(gameState, encoded, {
+          name: activeShareMetadata?.name,
+          author: activeShareMetadata?.author,
+          appVersion: APP_VERSION,
+        });
+      } catch {
+        // Ignore encoding failures for background logging.
+      }
+    }, 30_000);
+
+    return () => clearTimeout(timer);
+  }, [isMounted, gameState, commandHistory, activeShareMetadata]);
   // Memoize currentState to ensure React detects changes when viewTurn changes.
   // gameState is intentionally a dep so queue mutations re-run getStateAtTurn —
   // the controller mutates its internal timeline outside React's awareness.
@@ -876,30 +896,6 @@ export default function Home() {
     [controller],
   );
 
-  // Helper: Enrich lane entries with validation state
-  const enrichEntriesWithValidation = useCallback(
-    (entries: any[]) => {
-      // Fast path: return original reference when there's nothing to enrich.
-      if (queueValidation.size === 0) return entries;
-      return entries.map((entry) => {
-        const validation = queueValidation.get(entry.id);
-        if (!validation) {
-          return entry; // No validation data, return as-is
-        }
-
-        return {
-          ...entry,
-          invalid: !validation.valid,
-          invalidReason: validation.reason
-            ? getValidationMessage(validation)
-            : undefined,
-          missingPrereqs: validation.missingPrereqs,
-        };
-      });
-    },
-    [queueValidation],
-  );
-
   // Use selectors for UI data - re-compute when state changes
   // These hooks must be called unconditionally (Rules of Hooks)
   const summary = useMemo(() => {
@@ -1110,31 +1106,31 @@ export default function Home() {
     [problemMarks],
   );
 
-  // Enrich all lanes with validation state in a single useMemo
+  // Enrich all lanes with delay hints and standing plan problems
   const enrichedLanes = useMemo(
     () => ({
       building: buildingLane
         ? {
             ...buildingLane,
-            entries: markPlanProblems(enrichEntriesWithDelay(enrichEntriesWithValidation(buildingLane.entries))),
+            entries: markPlanProblems(enrichEntriesWithDelay(buildingLane.entries)),
           }
         : null,
       ship: shipLane
         ? {
             ...shipLane,
-            entries: markPlanProblems(enrichEntriesWithDelay(enrichEntriesWithValidation(shipLane.entries))),
+            entries: markPlanProblems(enrichEntriesWithDelay(shipLane.entries)),
           }
         : null,
       colonist: colonistLane
         ? {
             ...colonistLane,
-            entries: markPlanProblems(enrichEntriesWithDelay(enrichEntriesWithValidation(colonistLane.entries))),
+            entries: markPlanProblems(enrichEntriesWithDelay(colonistLane.entries)),
           }
         : null,
       research: globalResearchLane
         ? {
             ...globalResearchLane,
-            entries: enrichEntriesWithDelay(enrichEntriesWithValidation(globalResearchLane.entries)),
+            entries: enrichEntriesWithDelay(globalResearchLane.entries),
           }
         : null,
     }),
@@ -1143,7 +1139,6 @@ export default function Home() {
       shipLane,
       colonistLane,
       globalResearchLane,
-      enrichEntriesWithValidation,
       enrichEntriesWithDelay,
       markPlanProblems,
     ],
@@ -1412,6 +1407,7 @@ export default function Home() {
       if (planet) {
         setViewTurn(planet.currentTurn);
       }
+      setCascadeWarnings([]);
       setGameState((prev) => switchPlanet(prev, planetId));
     },
     [gameState],
@@ -1599,7 +1595,7 @@ export default function Home() {
         const planets = new Map(prev.planets);
         const existing = planets.get(prev.currentPlanetId);
         if (existing) planets.set(prev.currentPlanetId, withPlanetMetadata(updated, existing));
-        return { ...prev, planets };
+        return syncLocalResearchGatesIfStale({ ...prev, planets });
       });
     },
     [controller],
@@ -1647,6 +1643,7 @@ export default function Home() {
     });
     setViewTurn(turn);
     setPlanCheck(null);
+    setCascadeWarnings([]);
     setError(null);
   }, [gameState, commandHistory, bumpUndo]);
 
@@ -1667,6 +1664,10 @@ export default function Home() {
         return;
       }
 
+      if (syncPlanetResearchGatesInPlace(gameState, currentPlanetId)) {
+        syncPlanetFromController(viewTurn);
+      }
+
       const problems = guard.finish({ changedEntryId: changed.isNewEntry ? undefined : changed.entryId });
       const shortfall = changed.isNewEntry
         ? findShortfallChoice(controller, planTurn, changed.laneId, changed.entryId)
@@ -1678,6 +1679,7 @@ export default function Home() {
         guard.undo();
         commandHistory.restore(checkpoint);
         forgetLastUndo();
+        setCascadeWarnings([]);
         setViewTurn(turnBefore);
         syncPlanetFromController(turnBefore);
         close();
@@ -1710,6 +1712,7 @@ export default function Home() {
   const handleQueueItem = useCallback(
     (itemId: string, quantity: number) => {
       setError(null);
+      setCascadeWarnings([]);
       if (!currentPlanet || !controller) {
         setError("No planet selected");
         return;
@@ -1784,7 +1787,7 @@ export default function Home() {
                 gameState.currentPlanetId,
                 withPlanetMetadata(updatedPlanet, existing),
               );
-            return { ...prev, planets: newPlanets };
+            return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
           });
         }
 
@@ -1847,7 +1850,8 @@ export default function Home() {
       // in the queue until the target building actually exists at that point).
       const result = controller.queueItem(planTurn, demolishDef.id, 1);
       if (result.success) {
-        setGameState((prev) => ({ ...prev }));
+        setCascadeWarnings([]);
+        setGameState((prev) => syncLocalResearchGatesIfStale({ ...prev }));
       } else {
         forgetLastUndo();
         setError(`Cannot queue demolition: ${result.reason ?? 'unknown error'}`);
@@ -1870,6 +1874,7 @@ export default function Home() {
       waitTurns: number,
     ) => {
       setError(null);
+      setCascadeWarnings([]);
       if (!currentPlanet || !controller) {
         setError("No planet selected");
         return;
@@ -1924,7 +1929,7 @@ export default function Home() {
                 gameState.currentPlanetId,
                 withPlanetMetadata(updatedPlanet, existing),
               );
-            return { ...prev, planets: newPlanets };
+            return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
           });
         }
       } catch (e) {
@@ -2039,11 +2044,12 @@ export default function Home() {
               const qDef = getDefs()[qEntry.itemId];
               if (!qDef) continue;
 
-              // Only cascade if a prerequisite of this entry was directly cancelled
-              const hasCancelledPrereq = qDef.prerequisites?.some((p) =>
-                cancelledDefIds.has(p),
+              // Only cascade when a cancelled prerequisite is genuinely no longer
+              // satisfied (another copy may already exist or remain earlier in the queue).
+              const hasMissingCancelledPrereq = qDef.prerequisites?.some(
+                (p) => cancelledDefIds.has(p) && !isPrereqSatisfiedInPlan(scanState, scanLaneId, qEntry.id, p),
               );
-              if (hasCancelledPrereq) {
+              if (hasMissingCancelledPrereq) {
                 // This entry is now broken — cascade it too
                 cancelledDefIds.add(qEntry.itemId);
                 newCascadeWarnings.push({
@@ -2092,28 +2098,8 @@ export default function Home() {
               gameState.currentPlanetId,
               withPlanetMetadata(updatedPlanet, existing),
             );
-          return { ...prev, planets: newPlanets };
+          return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
         });
-        // Validate all remaining queue items after removal and cascade
-        const getLaneEntries = (
-          state: any,
-          lId: "building" | "ship" | "colonist" | "research",
-        ) => {
-          return getLaneView(state, lId).entries;
-        };
-
-        const validationResults = validateAllQueueItems(
-          updatedPlanet,
-          getLaneEntries,
-        );
-
-        // Convert validation results to Map for efficient lookup
-        const validationMap = new Map<string, QueueValidationResult>();
-        for (const res of validationResults) {
-          validationMap.set(res.entryId, res);
-        }
-
-        setQueueValidation(validationMap);
       }
     },
     [
@@ -2175,10 +2161,10 @@ export default function Home() {
       }
 
       try {
-        // 1. Dependency Analysis for prerequisites — run against the VIEW turn's
-        // state, i.e. exactly the queue the user sees and is mutating. (The old
-        // end-of-timeline scan saw completed rows where dependents can never break.)
-        const state = controller.getStateAtTurn(viewTurn);
+        // 1. Dependency Analysis for prerequisites — run against planTurn
+        // (where cancelPlannedItem actually mutates the plan) so dependents are
+        // detected accurately regardless of where the turn slider sits.
+        const state = controller.getStateAtTurn(planTurn);
         if (state) {
           const getLaneEntries = (
             s: any,
@@ -2211,7 +2197,7 @@ export default function Home() {
         setError((e as Error).message || "Unknown error");
       }
     },
-    [controller, executeCancellation, viewTurn, runGuarded],
+    [controller, executeCancellation, planTurn, runGuarded],
   );
 
   const handleClearLane = useCallback(
@@ -2288,10 +2274,10 @@ export default function Home() {
               const qDef = getDefs()[qEntry.itemId];
               if (!qDef) continue;
 
-              const hasCancelledPrereq = qDef.prerequisites?.some((prereq) =>
-                cancelledDefIds.has(prereq),
+              const hasMissingCancelledPrereq = qDef.prerequisites?.some(
+                (prereq) => cancelledDefIds.has(prereq) && !isPrereqSatisfiedInPlan(scanState, scanLaneId, qEntry.id, prereq),
               );
-              if (!hasCancelledPrereq) continue;
+              if (!hasMissingCancelledPrereq) continue;
 
               const result = controller.cancelPlannedItem(scanLaneId, qEntry.id);
               if (!result.success) continue;
@@ -2324,22 +2310,8 @@ export default function Home() {
             withPlanetMetadata(updatedPlanet, existing),
           );
         }
-        return { ...prev, planets: newPlanets };
+        return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
       });
-
-      const getLaneEntries = (
-        state: any,
-        lId: "building" | "ship" | "colonist" | "research",
-      ) => getLaneView(state, lId).entries;
-      const validationResults = validateAllQueueItems(
-        updatedPlanet,
-        getLaneEntries,
-      );
-      const validationMap = new Map<string, QueueValidationResult>();
-      for (const res of validationResults) {
-        validationMap.set(res.entryId, res);
-      }
-      setQueueValidation(validationMap);
     },
     [
       commandHistory,
@@ -2361,6 +2333,7 @@ export default function Home() {
       newQuantity: number,
     ) => {
       setError(null);
+      setCascadeWarnings([]);
       if (!controller) {
         setError("No planet selected");
         return;
@@ -2393,7 +2366,7 @@ export default function Home() {
                 gameState.currentPlanetId,
                 withPlanetMetadata(updatedPlanet, existing),
               );
-            return { ...prev, planets: newPlanets };
+            return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
           });
         }
         return { entryId: entry.id, laneId };
@@ -2412,6 +2385,7 @@ export default function Home() {
       newIndex: number,
     ) => {
       setError(null);
+      setCascadeWarnings([]);
       if (laneId === "research") {
         const nextState = reorderGlobalResearch(gameState, entryId, newIndex);
         if (nextState === gameState) {
@@ -2442,8 +2416,8 @@ export default function Home() {
           return null;
         }
 
-        // We should repack the queue following a reorder so items lock into their new places mathematically
-        controller.repackQueue(planTurn, laneId);
+        // Repack all lanes so moving a prerequisite building also clears stale waits in dependent lanes
+        controller.repackAllLanes(planTurn);
         const planetIdx = getPlanetIndex(gameState, currentPlanetId);
         commandHistory.recordReorder(
           Math.max(0, planetIdx),
@@ -2463,7 +2437,7 @@ export default function Home() {
                 gameState.currentPlanetId,
                 withPlanetMetadata(updatedPlanet, existing),
               );
-            return { ...prev, planets: newPlanets };
+            return syncLocalResearchGatesIfStale({ ...prev, planets: newPlanets });
           });
         }
         return { entryId, laneId };
@@ -2559,7 +2533,6 @@ export default function Home() {
     try {
       const resetState = resetToHomeworld(gameState);
       setViewTurn(1);
-      setQueueValidation(new Map());
       setCascadeWarnings([]);
       setEditingPlanetId(null);
       setExportSnapshot(null);
@@ -3083,7 +3056,7 @@ export default function Home() {
 
         <footer className="mt-auto border-t border-filament/70">
           <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4 px-4 py-4 text-xs text-ink-3 md:px-6">
-            <span>v0.2.101</span>
+            <span>v{APP_VERSION}</span>
             <button
               type="button"
               className="btn btn-ghost btn-sm"

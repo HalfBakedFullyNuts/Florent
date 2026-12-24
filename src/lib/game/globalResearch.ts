@@ -47,7 +47,8 @@ function scientistOutputAtTurn(gameState: GameState, turn: number): number {
   let total = 0;
   for (const planet of gameState.planets.values()) {
     if (planet.startTurn > turn || !planet.timeline) continue;
-    const finalPlanetTurn = planet.startTurn + TOTAL_TURNS - 1;
+    const totalTurns = planet.timeline.getTotalTurns();
+    const finalPlanetTurn = planet.startTurn + totalTurns - 1;
     const state = planet.timeline.getStateAtTurn(Math.min(turn, finalPlanetTurn));
     total += state?.population.scientists || 0;
   }
@@ -58,7 +59,8 @@ function maxScientistOutputChangeTurn(gameState: GameState): number {
   let maxTurn = 1;
   for (const planet of gameState.planets.values()) {
     if (!planet.timeline) continue;
-    maxTurn = Math.max(maxTurn, planet.startTurn + TOTAL_TURNS - 1);
+    const totalTurns = planet.timeline.getTotalTurns();
+    maxTurn = Math.max(maxTurn, planet.startTurn + totalTurns - 1);
   }
   return maxTurn;
 }

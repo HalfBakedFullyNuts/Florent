@@ -728,7 +728,7 @@ export class GameController {
       // Refund resources, workers, and space
       refundActivationCosts(s, def, active.quantity, laneId);
 
-      // Create new pending item with reset duration
+      // Create new pending item with reset duration, keeping research gates and shortfall flags
       const newPendingItem = {
         id: active.id,
         itemId: active.itemId,
@@ -736,6 +736,10 @@ export class GameController {
         status: 'pending' as const,
         turnsRemaining: def.durationTurns, // Reset to full duration
         queuedTurn: turn,
+        ...(active.minStartTurn !== undefined ? { minStartTurn: active.minStartTurn } : {}),
+        ...(active.scheduledResearch ? { scheduledResearch: active.scheduledResearch } : {}),
+        ...(active.blockedResearch ? { blockedResearch: active.blockedResearch } : {}),
+        ...(active.allowShortfall ? { allowShortfall: active.allowShortfall } : {}),
       };
 
       // Clear active, insert into pending queue, and activate the new front item

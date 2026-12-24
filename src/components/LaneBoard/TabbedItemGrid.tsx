@@ -140,20 +140,28 @@ function TabbedItemGridInner({
 }: TabbedItemGridProps) {
   const [waitTurnsInput, setWaitTurnsInput] = useState<string>('5');
 
-  // Pre-compute canQueueItem(id, 1) for all items once per render to avoid
-  // O(N log N) redundant calls inside the sort comparator.
+  const activeLaneItems = useMemo(
+    () =>
+      Object.values(availableItems).filter(
+        (item: any) => item.id !== 'outpost' && item.id !== 'worker' && item.lane === activeTab,
+      ),
+    [availableItems, activeTab],
+  );
+
+  // Pre-compute canQueueItem(id, 1) only for the active tab's items to avoid
+  // redundant validation across hidden lanes on every queue change.
   const queueChecks = useMemo(() => {
     const map = new Map<string, ReturnType<typeof canQueueItem>>();
-    Object.values(availableItems).forEach((item: any) => {
+    activeLaneItems.forEach((item: any) => {
       map.set(item.id, canQueueItem(item.id, 1));
     });
     return map;
-  }, [availableItems, canQueueItem]);
+  }, [activeLaneItems, canQueueItem]);
 
   const prereqDepths = usePrereqDepths(availableItems);
-  const itemsByLane = useMemo(
-    () => groupAndSortItems(availableItems, queueChecks, canQueueItem, prereqDepths),
-    [availableItems, queueChecks, canQueueItem, prereqDepths],
+  const items = useMemo(
+    () => sortLaneItems(activeLaneItems, activeTab, queueChecks, canQueueItem, prereqDepths),
+    [activeLaneItems, activeTab, queueChecks, canQueueItem, prereqDepths],
   );
 
   const handleQueueWait = (e: React.MouseEvent) => {
@@ -182,7 +190,6 @@ function TabbedItemGridInner({
 
   const batch = useBatchQuantities(availableItems, canQueueItem, onQueueItem);
 
-  const items = useMemo(() => itemsByLane[activeTab] || [], [itemsByLane, activeTab]);
   const config = LANE_CONFIG[activeTab];
   const isBatchable = activeTab === 'ship' || activeTab === 'colonist';
   const columns = useMemo(() => visibleColumnsFor(items), [items]);
@@ -523,21 +530,22 @@ function BatchControls({ inline, item, queueable, queueCheck, batch, showStepper
 function usePrereqDepths(availableItems: Record<string, any>): Map<string, number> {
   return useMemo(() => {
     const depths = new Map<string, number>();
-    const MAX_DEPTH = 20;
+    const MAX_DEPTH = 100;
     const resolve = (id: string, path: Set<string>): number => {
       const cached = depths.get(id);
       if (cached !== undefined) return cached;
-      if (path.has(id)) return 0; // Cycle guard
+      if (path.has(id) || path.size >= MAX_DEPTH) return 0; // Cycle / depth guard
       path.add(id);
       const item = availableItems[id];
       let depth = 0;
       if (item?.prerequisites?.length) {
         let maxParent = 0;
-        for (let i = 0; i < item.prerequisites.length && path.size < MAX_DEPTH; i++) {
+        for (let i = 0; i < item.prerequisites.length; i++) {
           maxParent = Math.max(maxParent, resolve(item.prerequisites[i], path));
         }
         depth = maxParent + 1;
       }
+      path.delete(id);
       depths.set(id, depth);
       return depth;
     };
@@ -546,39 +554,30 @@ function usePrereqDepths(availableItems: Record<string, any>): Map<string, numbe
   }, [availableItems]);
 }
 
-/** Group by lane, then sort: queueable first, research by prerequisite depth, then duration, then name. */
-function groupAndSortItems(
-  availableItems: Record<string, any>,
+/** Sort one lane's items: queueable first, research by prerequisite depth, then duration, then name. */
+function sortLaneItems(
+  laneItems: any[],
+  laneId: LaneId,
   queueChecks: Map<string, SmartQueueCheckShape>,
   canQueueItem: TabbedItemGridProps['canQueueItem'],
   prereqDepths: Map<string, number>,
-): Record<string, any[]> {
-  const grouped: Record<string, any[]> = { building: [], ship: [], colonist: [], research: [] };
-  Object.values(availableItems).forEach((item: any) => {
-    // Outpost and worker cannot be built manually
-    if (item.id === 'outpost' || item.id === 'worker') return;
-    if (item.lane && grouped[item.lane]) grouped[item.lane].push(item);
-  });
-
+): any[] {
   const queueableOf = (item: any) => {
     const check = queueChecks.get(item.id) ?? canQueueItem(item.id, 1);
     return check.canQueueEventually ?? check.allowed;
   };
 
-  Object.keys(grouped).forEach((laneId) => {
-    grouped[laneId].sort((a, b) => {
-      const aQueueable = queueableOf(a);
-      const bQueueable = queueableOf(b);
-      if (aQueueable !== bQueueable) return bQueueable ? 1 : -1;
-      if (laneId === 'research') {
-        const depthDiff = (prereqDepths.get(a.id) ?? 0) - (prereqDepths.get(b.id) ?? 0);
-        if (depthDiff !== 0) return depthDiff;
-      }
-      if (a.durationTurns !== b.durationTurns) return a.durationTurns - b.durationTurns;
-      return a.name.localeCompare(b.name);
-    });
+  return [...laneItems].sort((a, b) => {
+    const aQueueable = queueableOf(a);
+    const bQueueable = queueableOf(b);
+    if (aQueueable !== bQueueable) return bQueueable ? 1 : -1;
+    if (laneId === 'research') {
+      const depthDiff = (prereqDepths.get(a.id) ?? 0) - (prereqDepths.get(b.id) ?? 0);
+      if (depthDiff !== 0) return depthDiff;
+    }
+    if (a.durationTurns !== b.durationTurns) return a.durationTurns - b.durationTurns;
+    return a.name.localeCompare(b.name);
   });
-  return grouped;
 }
 
 interface BatchQuantities {

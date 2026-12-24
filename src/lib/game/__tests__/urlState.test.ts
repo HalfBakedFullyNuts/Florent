@@ -401,4 +401,26 @@ describe('accepted resource shortfalls survive saving and sharing', () => {
     expect(decodeGameState(plain)?.cmds).toEqual(commands.slice(0, 2));
     expect(plain.length).toBe(flagged.length); // the mark rides in the existing per-entry flag byte
   });
+
+  test('round-trips extended planet limit and spy research through binary and compact links', () => {
+    const history = new CommandHistory();
+    history.recordQueueResearch('spy_limit_2', 'spy-2');
+    history.recordQueueResearch('reconnaissance_tactics', 'recon');
+    history.recordQueueResearch('counter_espionage_hunting', 'hunt');
+
+    const encoded = encodeGameState([homeworldConfig], history.getCommands());
+    const decoded = decodeGameState(encoded);
+    expect(decoded?.cmds).toEqual(history.getCommands());
+
+    const replayed = replayCommands(createInitialGameState(), decoded?.cmds ?? []);
+    const compact = encodeCompactShareState(replayed);
+    const compactDecoded = decodeGameState(compact);
+    expect(compactDecoded?.cmds).toEqual(history.getCommands());
+
+    // Verify PL 100 code also encodes cleanly in binary state
+    const plHistory = new CommandHistory();
+    plHistory.recordQueueResearch('pl_100', 'pl-100');
+    expect(plHistory.getCommands()).toHaveLength(1);
+    expect(decodeGameState(encodeGameState([homeworldConfig], plHistory.getCommands()))?.cmds).toEqual(plHistory.getCommands());
+  });
 });

@@ -5,9 +5,8 @@
  * after queue modifications (removals, additions, etc.)
  */
 
-import type { PlanetState, LaneId, ItemDefinition } from '../sim/engine/types';
+import type { PlanetState, LaneId } from '../sim/engine/types';
 import { getDefs } from '../sim/engine/defsRegistry';
-import { estimateItemCompletionTurn } from '../sim/engine/queueValidation';
 import { cloneState } from '../sim/engine/helpers';
 import type { LaneEntry } from './selectors';
 
@@ -57,6 +56,34 @@ export function validateAllQueueItems(
 }
 
 /**
+ * True when `prereqId` is satisfied for `entryId` in `state`: already built or researched,
+ * currently active, or queued (earlier in the same lane, or anywhere in another lane).
+ */
+export function isPrereqSatisfiedInPlan(
+  state: PlanetState,
+  laneId: LaneId,
+  entryId: string,
+  prereqId: string,
+  researchSatisfiedSet: ReadonlySet<string> = new Set(state.completedResearch || []),
+): boolean {
+  if ((state.completedCounts[prereqId] || 0) > 0 || researchSatisfiedSet.has(prereqId)) {
+    return true;
+  }
+  const prereqDef = getDefs()[prereqId];
+  if (!prereqDef) return false;
+  const prereqLane = state.lanes[prereqDef.lane];
+  if (!prereqLane) return false;
+  if (prereqLane.active?.itemId === prereqId) return true;
+
+  if (prereqDef.lane === laneId) {
+    const entryIdx = prereqLane.pendingQueue.findIndex((item) => item.id === entryId);
+    const prereqIdx = prereqLane.pendingQueue.findIndex((item) => item.itemId === prereqId);
+    return prereqIdx !== -1 && (entryIdx === -1 || prereqIdx < entryIdx);
+  }
+  return prereqLane.pendingQueue.some((item) => item.itemId === prereqId);
+}
+
+/**
  * Validate a single queue entry
  *
  * Checks:
@@ -83,10 +110,6 @@ export function validateQueueEntry(
     return { valid: false, reason: 'UNKNOWN_ITEM' };
   }
 
-  // For pending/active items, check prerequisites at the item's start turn
-  // This handles the case where a prerequisite structure was removed from the queue
-  const checkTurn = entry.startTurn || state.currentTurn;
-
   // Prerequisite check
   if (def.prerequisites && def.prerequisites.length > 0) {
     const missing: string[] = [];
@@ -104,38 +127,7 @@ export function validateQueueEntry(
     );
 
     for (const prereqId of def.prerequisites) {
-      // Check if this prerequisite will exist at the item's start turn
-      // Look at completed counts in current state
-      const count = state.completedCounts[prereqId] || 0;
-
-      // Also check if the prerequisite is in the queue before this item
-      // (items earlier in the queue will complete before this one)
-      let willExist = count > 0 || researchSatisfiedSet.has(prereqId);
-
-      if (!willExist && entry.startTurn) {
-        // Check if prerequisite is queued earlier and will complete before this item starts
-        const prereqDef = getDefs()[prereqId];
-        if (prereqDef) {
-          const prereqLane = state.lanes[prereqDef.lane];
-
-          // Check active item
-          if (prereqLane.active && prereqLane.active.itemId === prereqId) {
-            const activeCompletion = prereqLane.active.completionTurn;
-            if (activeCompletion && activeCompletion < entry.startTurn) {
-              willExist = true;
-            }
-          }
-
-          // Check pending queue — shared engine estimator decides when the
-          // first queued copy of this prereq completes.
-          const estimatedCompletion = estimateItemCompletionTurn(state, prereqDef.lane, prereqId);
-          if (estimatedCompletion !== null && estimatedCompletion < entry.startTurn) {
-            willExist = true;
-          }
-        }
-      }
-
-      if (!willExist) {
+      if (!isPrereqSatisfiedInPlan(state, laneId, entry.id, prereqId, researchSatisfiedSet)) {
         missing.push(prereqId);
       }
     }

@@ -32,6 +32,7 @@ import {
   removePlanet,
   removeTransfer,
   resetToHomeworld,
+  syncLocalResearchGatesIfStale,
   updatePlanetConfig,
 } from './gameState';
 import { GameController } from './commands';
@@ -164,6 +165,62 @@ const V2_ITEM_IDS: readonly string[] = [
   'ql_8',                    // 93
   'ql_9',                    // 94
   'ql_10',                   // 95
+  'pl_26',                   // 96
+  'pl_28',                   // 97
+  'pl_30',                   // 98
+  'pl_32',                   // 99
+  'pl_34',                   // 100
+  'pl_36',                   // 101
+  'pl_38',                   // 102
+  'pl_40',                   // 103
+  'pl_42',                   // 104
+  'pl_44',                   // 105
+  'pl_46',                   // 106
+  'pl_48',                   // 107
+  'pl_50',                   // 108
+  'pl_52',                   // 109
+  'pl_54',                   // 110
+  'pl_56',                   // 111
+  'pl_58',                   // 112
+  'pl_60',                   // 113
+  'pl_62',                   // 114
+  'pl_64',                   // 115
+  'pl_66',                   // 116
+  'pl_68',                   // 117
+  'pl_70',                   // 118
+  'pl_72',                   // 119
+  'pl_74',                   // 120
+  'pl_76',                   // 121
+  'pl_78',                   // 122
+  'pl_80',                   // 123
+  'pl_82',                   // 124
+  'pl_84',                   // 125
+  'pl_86',                   // 126
+  'pl_88',                   // 127
+  'pl_90',                   // 128
+  'pl_92',                   // 129
+  'pl_94',                   // 130
+  'pl_96',                   // 131
+  'pl_98',                   // 132
+  'pl_100',                  // 133
+  'spy_limit_2',             // 134
+  'spy_limit_3',             // 135
+  'spy_limit_4',             // 136
+  'spy_limit_5',             // 137
+  'spy_limit_6',             // 138
+  'spy_limit_7',             // 139
+  'spy_limit_8',             // 140
+  'spy_limit_9',             // 141
+  'spy_limit_10',            // 142
+  'spy_limit_11',            // 143
+  'spy_limit_12',            // 144
+  'reconnaissance_tactics',  // 145
+  'strategic_intelligence',  // 146
+  'resource_larceny',        // 147
+  'industrial_espionage',    // 148
+  'ship_sabotage',           // 149
+  'building_sabotage',       // 150
+  'counter_espionage_hunting', // 151
 ];
 
 const V2_ITEM_CODE: Record<string, number> = Object.fromEntries(
@@ -791,7 +848,7 @@ const PLANET_FLAG_MASK = PLANET_HAS_START_TURN
   | PLANET_HAS_EXPANSION_SOURCE
   | PLANET_HAS_EXPANSION_DEPARTURE;
 const SHARE_FLAG_MASK = SHARE_HAS_NAME | SHARE_HAS_AUTHOR | SHARE_HAS_TIME;
-const MAX_BINARY_PLANETS = 64;
+const MAX_BINARY_PLANETS = 128;
 const MAX_BINARY_COMMANDS = 20000;
 const MAX_BINARY_STRING_BYTES = 2048;
 const MAX_COMPACT_LANE_ENTRIES = 20000;
@@ -2029,6 +2086,10 @@ export function replayCommands(
 
   // Flush any open per-planet batches so all timelines are fully simulated before return
   flushAllBatches();
+
+  // Re-sync local research gates once all planets' scientists are simulated
+  // (compact shares replay buildings and ships before colonists).
+  gameState = syncLocalResearchGatesIfStale(gameState);
 
   return gameState;
 }

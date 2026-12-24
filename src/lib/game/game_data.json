@@ -836,7 +836,7 @@
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 3200
+          "amount": 3600
         }
       ],
       "build_requirements": {
@@ -1194,7 +1194,7 @@
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 3200
+          "amount": 3600
         }
       ],
       "build_requirements": {
@@ -1715,7 +1715,7 @@
       "name": "Hospital",
       "tier": 2.5,
       "is_advanced": true,
-      "build_time_turns": 10,
+      "build_time_turns": 16,
       "cost": [
         {
           "type": "resource",
@@ -1725,7 +1725,7 @@
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 24000
+          "amount": 16000
         }
       ],
       "build_requirements": {
@@ -1749,7 +1749,7 @@
           {
             "type": "resource",
             "id": "energy",
-            "amount": 20
+            "amount": 10
           }
         ],
         "effects": [
@@ -2076,7 +2076,7 @@
           }
         ]
       },
-      "max_per_planet": null,
+      "max_per_planet": 1,
       "description": "Allows construction of advanced capital ships"
     },
     {
@@ -2799,6 +2799,1070 @@
           "type": "on_complete",
           "effect": "set_planet_limit",
           "value": 24
+        }
+      ]
+    },
+    {
+      "id": "pl_26",
+      "name": "PL 26",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 25000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_24"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 26
+        }
+      ]
+    },
+    {
+      "id": "pl_28",
+      "name": "PL 28",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 25000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_26"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 28
+        }
+      ]
+    },
+    {
+      "id": "pl_30",
+      "name": "PL 30",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_28"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "id": "pl_32",
+      "name": "PL 32",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_30"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 32
+        }
+      ]
+    },
+    {
+      "id": "pl_34",
+      "name": "PL 34",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_32"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 34
+        }
+      ]
+    },
+    {
+      "id": "pl_36",
+      "name": "PL 36",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_34"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 36
+        }
+      ]
+    },
+    {
+      "id": "pl_38",
+      "name": "PL 38",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_36"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 38
+        }
+      ]
+    },
+    {
+      "id": "pl_40",
+      "name": "PL 40",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_38"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "id": "pl_42",
+      "name": "PL 42",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_40"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 42
+        }
+      ]
+    },
+    {
+      "id": "pl_44",
+      "name": "PL 44",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_42"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 44
+        }
+      ]
+    },
+    {
+      "id": "pl_46",
+      "name": "PL 46",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_44"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 46
+        }
+      ]
+    },
+    {
+      "id": "pl_48",
+      "name": "PL 48",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_46"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 48
+        }
+      ]
+    },
+    {
+      "id": "pl_50",
+      "name": "PL 50",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 250000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_48"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 50
+        }
+      ]
+    },
+    {
+      "id": "pl_52",
+      "name": "PL 52",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 250000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_50"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 52
+        }
+      ]
+    },
+    {
+      "id": "pl_54",
+      "name": "PL 54",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 250000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_52"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 54
+        }
+      ]
+    },
+    {
+      "id": "pl_56",
+      "name": "PL 56",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 250000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_54"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 56
+        }
+      ]
+    },
+    {
+      "id": "pl_58",
+      "name": "PL 58",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 250000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_56"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 58
+        }
+      ]
+    },
+    {
+      "id": "pl_60",
+      "name": "PL 60",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_58"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 60
+        }
+      ]
+    },
+    {
+      "id": "pl_62",
+      "name": "PL 62",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_60"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 62
+        }
+      ]
+    },
+    {
+      "id": "pl_64",
+      "name": "PL 64",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_62"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 64
+        }
+      ]
+    },
+    {
+      "id": "pl_66",
+      "name": "PL 66",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_64"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 66
+        }
+      ]
+    },
+    {
+      "id": "pl_68",
+      "name": "PL 68",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_66"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 68
+        }
+      ]
+    },
+    {
+      "id": "pl_70",
+      "name": "PL 70",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_68"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 70
+        }
+      ]
+    },
+    {
+      "id": "pl_72",
+      "name": "PL 72",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_70"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 72
+        }
+      ]
+    },
+    {
+      "id": "pl_74",
+      "name": "PL 74",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_72"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 74
+        }
+      ]
+    },
+    {
+      "id": "pl_76",
+      "name": "PL 76",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_74"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 76
+        }
+      ]
+    },
+    {
+      "id": "pl_78",
+      "name": "PL 78",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_76"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 78
+        }
+      ]
+    },
+    {
+      "id": "pl_80",
+      "name": "PL 80",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_78"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 80
+        }
+      ]
+    },
+    {
+      "id": "pl_82",
+      "name": "PL 82",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_80"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 82
+        }
+      ]
+    },
+    {
+      "id": "pl_84",
+      "name": "PL 84",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_82"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 84
+        }
+      ]
+    },
+    {
+      "id": "pl_86",
+      "name": "PL 86",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_84"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 86
+        }
+      ]
+    },
+    {
+      "id": "pl_88",
+      "name": "PL 88",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_86"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 88
+        }
+      ]
+    },
+    {
+      "id": "pl_90",
+      "name": "PL 90",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 4000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_88"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 90
+        }
+      ]
+    },
+    {
+      "id": "pl_92",
+      "name": "PL 92",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 4000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_90"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 92
+        }
+      ]
+    },
+    {
+      "id": "pl_94",
+      "name": "PL 94",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 4000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_92"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 94
+        }
+      ]
+    },
+    {
+      "id": "pl_96",
+      "name": "PL 96",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 4000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_94"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 96
+        }
+      ]
+    },
+    {
+      "id": "pl_98",
+      "name": "PL 98",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 4000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_96"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 98
+        }
+      ]
+    },
+    {
+      "id": "pl_100",
+      "name": "PL 100",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 8000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "pl_98"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "set_planet_limit",
+          "value": 100
         }
       ]
     },
@@ -3663,6 +4727,386 @@
           "item": "solar_station"
         }
       ]
+    },
+    {
+      "id": "spy_limit_2",
+      "name": "Spy Limit Upgrade 2",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 6,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_3",
+      "name": "Spy Limit Upgrade 3",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 8,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_2"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_4",
+      "name": "Spy Limit Upgrade 4",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 8,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 5000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_3"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_5",
+      "name": "Spy Limit Upgrade 5",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 10,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 10000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_4"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_6",
+      "name": "Spy Limit Upgrade 6",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 10,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 25000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_5"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_7",
+      "name": "Spy Limit Upgrade 7",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 12,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_6"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_8",
+      "name": "Spy Limit Upgrade 8",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 12,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_7"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_9",
+      "name": "Spy Limit Upgrade 9",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 200000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_8"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_10",
+      "name": "Spy Limit Upgrade 10",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_9"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_11",
+      "name": "Spy Limit Upgrade 11",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_10"
+      ],
+      "operations": []
+    },
+    {
+      "id": "spy_limit_12",
+      "name": "Spy Limit Upgrade 12",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 16,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 2500000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "spy_limit_11"
+      ],
+      "operations": []
+    },
+    {
+      "id": "reconnaissance_tactics",
+      "name": "Reconnaissance Tactics",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 8,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 1000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "strategic_intelligence",
+      "name": "Strategic Intelligence",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 10,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 5000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "resource_larceny",
+      "name": "Resource Larceny",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 12,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 10000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "industrial_espionage",
+      "name": "Industrial Espionage",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 25000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "ship_sabotage",
+      "name": "Ship Sabotage",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 14,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 50000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "building_sabotage",
+      "name": "Building Sabotage",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 16,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
+    },
+    {
+      "id": "counter_espionage_hunting",
+      "name": "Counter-Espionage Hunting",
+      "category": "research",
+      "tier": 1.5,
+      "build_time_turns": 18,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 100000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [],
+      "operations": []
     }
   ]
 }

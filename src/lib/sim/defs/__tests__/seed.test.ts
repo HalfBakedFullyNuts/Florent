@@ -241,7 +241,7 @@ describe('Seed Functions', () => {
       const state = createStandardStart(defs);
 
       expect(state.population.workersTotal).toBe(30000);
-      expect(state.population.soldiers).toBe(0);
+      expect(state.population.soldiers).toBe(1000);
       expect(state.population.scientists).toBe(250);
     });
 
@@ -259,15 +259,14 @@ describe('Seed Functions', () => {
       expect(state.housing.scientistCap).toBe(5000);
     });
 
-    it('should start with the ships of the three starting fleets (cargo is not simulated yet)', () => {
+    it('should start with the ships of the three starting fleets and 1,000 soldiers', () => {
       const state = createStandardStart(defs);
 
       expect(state.completedCounts.outpost_ship).toBe(1);
       expect(state.completedCounts.scout).toBe(1);
       expect(state.completedCounts.freighter).toBe(1);
       expect(state.completedCounts.invasion_ship).toBe(1);
-      // Fleet cargo (1000 soldiers, 5000 workers) stays out of the planet population
-      expect(state.population.soldiers).toBe(0);
+      expect(state.population.soldiers).toBe(1000);
     });
 
     it('should leave 52 ground and 40 orbital space free like the in-game homeworld', () => {
@@ -284,14 +283,14 @@ describe('Seed Functions', () => {
       expect(state.space.orbitalCap).toBeGreaterThanOrEqual(40);
     });
 
-    // Mirrors the in-game homeworld output line exactly: +1,200 / +800 / +140 / +70
+    // Mirrors the in-game homeworld output line: +1,200 / +800 / +138 / +70
     it('should produce the in-game homeworld outputs per turn', () => {
       setDefsCatalog(defs); // outputs resolve item defs through the registry
       const outputs = computeNetOutputsPerTurn(createStandardStart(defs));
 
       expect(outputs.metal).toBe(1200);
       expect(outputs.mineral).toBe(800);
-      expect(outputs.food).toBe(140); // 200 - 30,000 workers * 0.002; scientists eat nothing
+      expect(outputs.food).toBe(138); // 200 - (30,000 workers + 1,000 soldiers) * 0.002; scientists eat nothing
       expect(outputs.energy).toBe(70); // 100 solar + 150 outpost - 180 upkeep (incl. Spy Centre 100)
     });
   });
@@ -366,8 +365,88 @@ describe('Seed Functions', () => {
       expect(defs.planet_management.effectsOnComplete.unlocks_research).toEqual(['pl_8']);
     });
 
-    it('charges the Space Dock 10 energy upkeep', () => {
+    it('defines Planet Limit upgrades PL 8 through PL 100 (14 turns each) in sequence', () => {
+      const expectedCostByLimit = (limit: number): number => {
+        if (limit === 8) return 1000;
+        if (limit === 10) return 2000;
+        if (limit <= 14) return 5000;
+        if (limit <= 18) return 10000;
+        if (limit <= 28) return 25000;
+        if (limit <= 38) return 50000;
+        if (limit <= 48) return 100000;
+        if (limit <= 58) return 250000;
+        if (limit <= 68) return 500000;
+        if (limit <= 78) return 1000000;
+        if (limit <= 88) return 2000000;
+        if (limit <= 98) return 4000000;
+        return 8000000;
+      };
+
+      for (let limit = 8; limit <= 100; limit += 2) {
+        const research = defs[`pl_${limit}`];
+        expect(research).toBeDefined();
+        expect(research.lane).toBe('research');
+        expect(research.durationTurns).toBe(14);
+        expect(research.costsPerUnit.research_points).toBe(expectedCostByLimit(limit));
+        expect(research.prerequisites).toEqual([limit === 8 ? 'planet_management' : `pl_${limit - 2}`]);
+        expect(research.effectsOnComplete.planet_limit).toBe(limit);
+      }
+    });
+
+    it('defines Spy Limit Upgrades 2–12 and spy mission technologies (omitting start-known basics)', () => {
+      const expectedSpyLimits: Array<[number, number, number, string[]]> = [
+        [2, 500, 6, []],
+        [3, 1000, 8, ['spy_limit_2']],
+        [4, 5000, 8, ['spy_limit_3']],
+        [5, 10000, 10, ['spy_limit_4']],
+        [6, 25000, 10, ['spy_limit_5']],
+        [7, 50000, 12, ['spy_limit_6']],
+        [8, 100000, 12, ['spy_limit_7']],
+        [9, 200000, 14, ['spy_limit_8']],
+        [10, 500000, 14, ['spy_limit_9']],
+        [11, 1000000, 14, ['spy_limit_10']],
+        [12, 2500000, 16, ['spy_limit_11']],
+      ];
+      for (const [level, rp, turns, prereqs] of expectedSpyLimits) {
+        const research = defs[`spy_limit_${level}`];
+        expect(research).toBeDefined();
+        expect(research.lane).toBe('research');
+        expect(research.durationTurns).toBe(turns);
+        expect(research.costsPerUnit.research_points).toBe(rp);
+        expect(research.prerequisites).toEqual(prereqs);
+      }
+
+      const expectedSpyMissions: Array<[string, string, number, number]> = [
+        ['reconnaissance_tactics', 'Reconnaissance Tactics', 1000, 8],
+        ['strategic_intelligence', 'Strategic Intelligence', 5000, 10],
+        ['resource_larceny', 'Resource Larceny', 10000, 12],
+        ['industrial_espionage', 'Industrial Espionage', 25000, 14],
+        ['ship_sabotage', 'Ship Sabotage', 50000, 14],
+        ['building_sabotage', 'Building Sabotage', 100000, 16],
+        ['counter_espionage_hunting', 'Counter-Espionage Hunting', 100000, 18],
+      ];
+      for (const [id, name, rp, turns] of expectedSpyMissions) {
+        const research = defs[id];
+        expect(research).toBeDefined();
+        expect(research.name).toBe(name);
+        expect(research.lane).toBe('research');
+        expect(research.durationTurns).toBe(turns);
+        expect(research.costsPerUnit.research_points).toBe(rp);
+        expect(research.prerequisites).toEqual([]);
+      }
+    });
+
+    it('charges the Space Dock 10 energy upkeep and marks it unique per planet', () => {
       expect(defs.space_dock.upkeepPerUnit.energy).toBe(10);
+      expect(defs.space_dock.unique).toBe(true);
+    });
+
+    it('matches public manual costs/stats for Living Quarters, Habitat, and Hospital', () => {
+      expect(defs.living_quarters.costsPerUnit.mineral).toBe(3600);
+      expect(defs.habitat.costsPerUnit.mineral).toBe(3600);
+      expect(defs.hospital.durationTurns).toBe(16);
+      expect(defs.hospital.costsPerUnit.mineral).toBe(16000);
+      expect(defs.hospital.upkeepPerUnit.energy).toBe(10);
     });
 
     it('houses 5,000 scientists per Research Lab', () => {

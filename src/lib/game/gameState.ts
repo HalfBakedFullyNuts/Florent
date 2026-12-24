@@ -1109,7 +1109,7 @@ export function refreshLocalResearchGates(gameState: GameState): GameState {
       planet.startTurn
     );
 
-    const timeline = new Timeline(refreshedStart);
+    const timeline = new Timeline(refreshedStart, planet.timeline?.getTotalTurns());
     const currentTurn = planet.currentTurn ?? planet.startTurn;
     const currentSnapshot = timeline.getStateAtTurn(currentTurn) ?? refreshedStart;
     const refreshedPlanet = {
@@ -1129,6 +1129,100 @@ export function refreshLocalResearchGates(gameState: GameState): GameState {
     ...gameState,
     planets: newPlanets,
   });
+}
+
+function sameStringList(a?: string[], b?: string[]): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i++) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
+}
+
+function isPlanetResearchGateStale(
+  gameState: GameState,
+  planet: ExtendedPlanetState,
+  defs: Record<string, ItemDefinition>,
+  completionTurns: Map<string, number>,
+): boolean {
+  const start = planet.timeline?.getStateAtTurn(planet.startTurn) ?? planet;
+  const expectedCompleted = getCompletedResearchAtTurnFromPlan(gameState, completionTurns, planet.startTurn);
+  if (!sameStringList(start.completedResearch, expectedCompleted)) return true;
+
+  for (const laneId of PLANET_LANES) {
+    const lane = start.lanes[laneId];
+    const items = [...(lane.active ? [lane.active] : []), ...lane.pendingQueue];
+    for (const item of items) {
+      const updated = refreshWorkItemResearchGate(gameState, item, planet.startTurn, defs, completionTurns);
+      if (
+        updated.minStartTurn !== item.minStartTurn ||
+        !sameStringList(updated.scheduledResearch, item.scheduledResearch) ||
+        !sameStringList(updated.blockedResearch, item.blockedResearch)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Updates research gates on a single planet's timeline in-place when scientist or queue
+ * changes shifted research completion turns. Returns true if anything changed.
+ */
+export function syncPlanetResearchGatesInPlace(
+  gameState: GameState,
+  planetId: string,
+): boolean {
+  const planet = gameState.planets.get(planetId);
+  if (!planet?.timeline) return false;
+  const defs = getDefs();
+  const completionTurns = getResearchCompletionTurns(gameState);
+  if (!isPlanetResearchGateStale(gameState, planet, defs, completionTurns)) {
+    return false;
+  }
+
+  const expectedCompleted = getCompletedResearchAtTurnFromPlan(gameState, completionTurns, planet.startTurn);
+  planet.timeline.mutateAtTurn(planet.startTurn, (s) => {
+    s.completedResearch = expectedCompleted;
+    for (const laneId of PLANET_LANES) {
+      const lane = s.lanes[laneId];
+      if (lane.active) {
+        lane.active = refreshWorkItemResearchGate(gameState, lane.active, planet.startTurn, defs, completionTurns);
+      }
+      lane.pendingQueue = lane.pendingQueue.map((item) =>
+        refreshWorkItemResearchGate(gameState, item, planet.startTurn, defs, completionTurns),
+      );
+      tryActivateNext(s, laneId);
+    }
+  });
+  return true;
+}
+
+/**
+ * Rebuilds planet research gates only when at least one planet has stale gates.
+ * Runs at most 2 passes so a gate shift that changes worker/scientist timing converges cleanly.
+ */
+export function syncLocalResearchGatesIfStale(gameState: GameState): GameState {
+  const defs = getDefs();
+  let current = gameState;
+  const MAX_PASSES = 2;
+
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const completionTurns = getResearchCompletionTurns(current);
+    let anyStale = false;
+    for (const planet of current.planets.values()) {
+      if (isPlanetResearchGateStale(current, planet, defs, completionTurns)) {
+        anyStale = true;
+        break;
+      }
+    }
+    if (!anyStale) break;
+    current = refreshLocalResearchGates(current);
+  }
+  return current;
 }
 
 /**

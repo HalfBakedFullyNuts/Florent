@@ -171,7 +171,7 @@ describe('Planet invasion with invasion ship + soldiers', () => {
 
   test('blocks invasion when soldiers are insufficient or invasion ship is missing', () => {
     const state = createInitialGameState();
-    // Homeworld starts with invasion_ship: 1, soldiers: 0
+    // Homeworld starts with invasion_ship: 1, soldiers: 1000
     expect(() =>
       addPlanet(state, {
         name: 'Failed Invasion',
@@ -183,7 +183,7 @@ describe('Planet invasion with invasion ship + soldiers', () => {
           sourcePlanetIndex: 0,
           departureTurn: 1,
           travelTicks: 4,
-          soldierCost: 500,
+          soldierCost: 1500,
         },
       }),
     ).toThrow(/soldier/i);

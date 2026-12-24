@@ -56,7 +56,7 @@ export const PLANET_PRESETS = {
 } as const;
 
 export const STARTER_PACKAGE = {
-  WORKERS: 5000,
+  WORKERS: 12000,
   METAL: 6000,
   MINERAL: 4000,
   FOOD: 2000,
@@ -79,7 +79,7 @@ export interface PlanetStartingSettings {
 }
 
 export const DEFAULT_ADDED_PLANET_STARTING: PlanetStartingSettings = {
-  workersTotal: 12000,
+  workersTotal: STARTER_PACKAGE.WORKERS,
   structures: {
     metal_mine: 0,
     mineral_extractor: 0,

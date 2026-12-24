@@ -260,6 +260,27 @@ export async function deleteSharedLink(id: string): Promise<void> {
   notifySavesChanged();
 }
 
+export async function clearShared(): Promise<void> {
+  const db = await getDB();
+  await db.clear('shared');
+  notifySavesChanged();
+}
+
+/**
+ * Clear all cached build lists (auto-save history and opened shared links)
+ * while keeping the user's explicitly named saves intact.
+ */
+export async function clearBuildListCache(): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(['history', 'shared'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('history').clear(),
+    tx.objectStore('shared').clear(),
+    tx.done,
+  ]);
+  notifySavesChanged();
+}
+
 function buildSharedRecordId(encoded: string): string {
   let hash = 2166136261;
   for (let i = 0; i < encoded.length; i++) {

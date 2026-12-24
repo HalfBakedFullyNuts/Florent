@@ -148,13 +148,31 @@ function collectEntryProblems(first: PlanetState, last: PlanetState): PlanProble
 function neverStartsDetail(state: PlanetState, item: WorkItem): string {
   const defs = getDefs();
   const def = defs[item.itemId];
-  const missing = (def?.prerequisites ?? []).filter(
-    (id) => (state.completedCounts[id] || 0) <= 0 && !state.completedResearch?.includes(id),
-  );
-  if (missing.length > 0) return `never starts: missing ${missing.map((id) => defs[id]?.name ?? id).join(', ')}`;
+  const scheduled = new Set(item.scheduledResearch ?? []);
+  const blocked = new Set(item.blockedResearch ?? []);
+  const missing: string[] = [];
+  const waitingResearch: string[] = [];
+
+  for (const id of def?.prerequisites ?? []) {
+    if ((state.completedCounts[id] || 0) > 0 || state.completedResearch?.includes(id)) continue;
+    if (defs[id]?.lane === 'research' && scheduled.has(id) && !blocked.has(id) && item.minStartTurn !== undefined) {
+      if (state.currentTurn < item.minStartTurn) {
+        waitingResearch.push(`${defs[id]?.name ?? id} (T${item.minStartTurn})`);
+      }
+      continue;
+    }
+    missing.push(defs[id]?.name ?? id);
+  }
+
+  if (missing.length > 0) return `never starts: missing ${missing.join(', ')}`;
+  if (waitingResearch.length > 0) return `never starts: waiting for ${waitingResearch.join(', ')}`;
   if (def?.type === 'structure') {
     if ((def.costsPerUnit.space || 0) * item.quantity > state.space.groundCap - state.space.groundUsed) return 'never starts: no free ground space';
     if ((def.costsPerUnit.space_orbital || 0) * item.quantity > state.space.orbitalCap - state.space.orbitalUsed) return 'never starts: no free orbital space';
+  }
+  const lane = def ? state.lanes[def.lane] : undefined;
+  if (lane && lane.pendingQueue[0]?.id !== item.id) {
+    return 'never starts: earlier queue items do not finish before the horizon';
   }
   return 'never starts: resources, workers or housing never become available';
 }
