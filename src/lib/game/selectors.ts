@@ -6,7 +6,7 @@
 
 import { getDefs } from '../sim/engine/defsRegistry';
 import type { PlanetState, LaneId, NetOutputs, ResourceId, WorkItem, ItemDefinition } from '../sim/engine/types';
-import { computeNetOutputsPerTurn, calculatePopulationFoodUpkeep, computeProjectedNetOutputsPerTurn } from '../sim/engine/outputs';
+import { computeNetOutputsPerTurn, calculatePopulationFoodUpkeep, computeProjectedNetOutputsPerTurn, getEffectiveAbundance } from '../sim/engine/outputs';
 import { computeGrowthBonus } from '../sim/engine/growth_food';
 import { STARTING_PLANET_LIMIT, WORKER_GROWTH_BASE } from '../sim/rules/constants';
 import { canQueue } from '../sim/engine/validation';
@@ -193,7 +193,7 @@ export function getPlanetSummary(state: PlanetState): PlanetSummary {
   return {
     turn: state.currentTurn,
     stocks: { ...state.stocks },
-    abundance: { ...state.abundance },
+    abundance: getEffectiveAbundance(state),
     outputsPerTurn: outputs,
     space: { ...state.space },
     housing: { ...state.housing },

@@ -5,7 +5,7 @@
 
 import type { PlanetState, ItemDefinition, CanQueueResult, ResourceId } from './types';
 import { getDefs } from './defsRegistry';
-import { computeNetOutputsPerTurn, computeProjectedNetOutputsPerTurn } from './outputs';
+import { computeNetOutputsPerTurn, computeProjectedNetOutputsPerTurn, getEffectiveAbundance } from './outputs';
 import { demolishTarget } from './demolish';
 
 /**
@@ -195,6 +195,7 @@ export function energyNonNegativeAfterCompletion(
     state.lanes.research
   ];
 
+  const effectiveEnergyAbundance = getEffectiveAbundance(state).energy;
   for (const lane of allLanes) {
     const queuedItems = [
       ...(lane.active ? [lane.active] : []),
@@ -209,7 +210,7 @@ export function energyNonNegativeAfterCompletion(
       if (itemDef.effectsOnComplete?.production_energy) {
         const production = itemDef.effectsOnComplete.production_energy;
         const scaledProduction = itemDef.isAbundanceScaled
-            ? production * state.abundance.energy
+            ? production * effectiveEnergyAbundance
             : production;
         futureEnergyOutput += scaledProduction * item.quantity;
       }

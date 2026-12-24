@@ -107,8 +107,9 @@ import {
   type TransportSourceInfo,
 } from "../components/TransportModal";
 import { LaneTabs } from "../components/LaneTabs";
+import { CargoCatalogPanel, CargoQueuePanel } from "../components/CargoLanePanels";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { ALL_LANES, LANE_CONFIG } from "../lib/constants/lanes";
+import { ALL_LANES, LANE_CONFIG, type WorkbenchTab } from "../lib/constants/lanes";
 import { formatScore, formatWithK } from "@/components/ui/resources";
 import { Bug, Link2, ListOrdered, ListPlus, ListTree, RotateCcw, Save, Upload } from "lucide-react";
 import { DependencyWarningModal } from "../components/DependencyWarningModal";
@@ -148,7 +149,7 @@ import {
 import { buildSaveSummary, buildSaveSummaryFromConfigs } from "../lib/persistence/saveSummary";
 import { BUILD_LOG_ENABLED, submitBuildLog } from "../lib/buildlog/client";
 
-const APP_VERSION = "0.2.106";
+const APP_VERSION = "0.2.107";
 
 type LoadedGameSnapshot = NonNullable<ReturnType<typeof loadStateFromURL>>;
 type RestoreOptions = { shared?: boolean };
@@ -243,7 +244,7 @@ function formatTransferCargoSummary(cargo: TransportCargo): string {
       parts.push(`${formatWithK(amount)} ${CARGO_SHORT_LABEL[key]}`);
     }
   }
-  return parts.join(", ");
+  return parts.length > 0 ? parts.join(", ") : "Empty";
 }
 
 /**
@@ -452,9 +453,7 @@ export default function Home() {
     multiPlanetData: MultiPlanetExportData;
     viewImage?: SharedViewImageInput;
   } | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    "building" | "ship" | "colonist" | "research"
-  >("building");
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>("building");
   // Mobile-only toggle between Build (Add to Queue) and Queue (Planet Queue) panels.
   // Both render side-by-side on md+ screens; on mobile only the active one is shown.
   const [mobileView, setMobileView] = useState<"build" | "queue">("build");
@@ -784,15 +783,25 @@ export default function Home() {
       const direction: "out" | "in" = tr.sourcePlanetIndex === currentPlanetIndex ? "out" : "in";
       const peerIdx = direction === "out" ? tr.destPlanetIndex : tr.sourcePlanetIndex;
       const peer = planetsArr[peerIdx];
+      const sourcePlanet = planetsArr[tr.sourcePlanetIndex];
+      const destPlanet = planetsArr[tr.destPlanetIndex];
+      const arrivalTurn = tr.departureTurn + tr.travelTicks;
+      const departureWarning = sourcePlanet?.timeline?.getStateAtTurn(tr.departureTurn)?.transferWarnings?.[tr.id];
+      const arrivalWarning =
+        destPlanet && arrivalTurn < destPlanet.startTurn
+          ? `Arrives on T${arrivalTurn} before ${destPlanet.name} starts (T${destPlanet.startTurn})`
+          : undefined;
       items.push({
         id: tr.id,
         direction,
         peerName: peer ? `P${peerIdx + 1} ${peer.name}` : `P${peerIdx + 1}`,
+        shipId: tr.shipId,
         shipName: getDefs()[tr.shipId]?.name ?? tr.shipId,
         shipCount: tr.shipCount,
         departureTurn: tr.departureTurn,
-        arrivalTurn: tr.departureTurn + tr.travelTicks,
+        arrivalTurn,
         cargoSummary: formatTransferCargoSummary(tr.cargo),
+        warning: departureWarning ?? arrivalWarning,
       });
     }
     return items.sort((a, b) => a.departureTurn - b.departureTurn);
@@ -929,6 +938,7 @@ export default function Home() {
   // Reorder commands edit the plan at its start, so drag/arrow targets use that queue order
   // rather than row statuses at the viewed turn (which may be past the whole queue).
   const reorderPlan = useMemo(() => {
+    if (activeTab === "cargo") return null;
     if (activeTab === "research") return planOrderFromLane(gameState.globalResearch.lane, true);
     const lane = controller?.getStateAtTurn(planTurn)?.lanes[activeTab];
     return lane ? planOrderFromLane(lane, false) : null;
@@ -1045,8 +1055,24 @@ export default function Home() {
           severity: "error" as const,
         }]
       : [];
-    return [...errorItems, ...planItems, ...warnings, ...cascadeItems];
-  }, [error, warnings, cascadeWarnings, problemMarkers]);
+    const researchItems = (globalResearchLane?.entries ?? [])
+      .filter((entry) => entry.invalid && entry.invalidReason)
+      .slice(0, 1)
+      .map((entry) => ({
+        type: "PLAN_PROBLEM" as const,
+        message: `Research: ${entry.itemName} — ${entry.invalidReason}`,
+        severity: "error" as const,
+      }));
+    const transferItems = currentPlanetTransfers
+      .filter((tr) => tr.warning)
+      .slice(0, 1)
+      .map((tr) => ({
+        type: "PLAN_PROBLEM" as const,
+        message: `Cargo (${tr.peerName}): ${tr.warning}`,
+        severity: "error" as const,
+      }));
+    return [...errorItems, ...planItems, ...researchItems, ...transferItems, ...warnings, ...cascadeItems];
+  }, [error, warnings, cascadeWarnings, problemMarkers, globalResearchLane, currentPlanetTransfers]);
 
   // Calculate first empty turn for each lane (for timeline quick jump buttons).
   // gameState is intentionally a dep so queue mutations re-evaluate (controller mutates
@@ -1402,11 +1428,7 @@ export default function Home() {
         setError(`Planet ${planetId || "unknown"} does not exist`);
         return;
       }
-      // Sync viewTurn BEFORE switching to avoid render timing issues
-      const planet = gameState.planets.get(planetId);
-      if (planet) {
-        setViewTurn(planet.currentTurn);
-      }
+      // Keep the viewed turn unchanged when switching between planets.
       setCascadeWarnings([]);
       setGameState((prev) => switchPlanet(prev, planetId));
     },
@@ -2876,6 +2898,7 @@ export default function Home() {
             currentPlanetId={gameState.currentPlanetId}
             currentTurn={viewTurn}
             lanes={enrichedLanes}
+            cargoTransfers={currentPlanetTransfers}
             multiPlanetData={multiPlanetExportData}
             defs={defs}
             onPlanetSelect={handlePlanetSwitch}
@@ -2959,6 +2982,7 @@ export default function Home() {
                   canTransport={gameState.planets.size >= 2}
                   transfers={currentPlanetTransfers}
                   onCancelTransfer={handleCancelTransfer}
+                  onTurnClick={setViewTurn}
                 />
               ) : (
                 <div className="callout border-l-caution items-center justify-between gap-4 max-md:flex-col max-md:items-start">
@@ -3004,7 +3028,12 @@ export default function Home() {
                         {totalQueuedItems > 0 && <span className="text-xs text-ink-3">({totalQueuedItems})</span>}
                       </button>
                     </div>
-                    <LaneTabs activeTab={activeTab} onTabChange={setActiveTab} className="w-full shrink-0 md:w-auto" />
+                    <LaneTabs
+                      activeTab={activeTab}
+                      onTabChange={setActiveTab}
+                      counts={{ cargo: currentPlanetTransfers.length }}
+                      className="w-full shrink-0 md:w-auto"
+                    />
                     {/* Warnings (engine + cascade-removal notices) live in this row's free space so they never shift the page */}
                     <WarningsPanel warnings={allWarnings} className="w-full md:ml-2 md:w-auto md:flex-1" />
                     <button type="button" onClick={() => setShowBuildOverview(true)} className="btn btn-secondary w-full shrink-0 md:w-auto">
@@ -3015,37 +3044,56 @@ export default function Home() {
 
                   <div className="grid gap-4 md:grid-cols-2 md:items-start">
                     <div className={`min-w-0 ${mobileView === "build" ? "block" : "hidden md:block"}`}>
-                      <TabbedItemGrid
-                        availableItems={availableItems}
-                        onQueueItem={handleQueueItem}
-                        onQueueWait={handleQueueWait}
-                        canQueueItem={canQueueItem}
-                        activeTab={activeTab}
-                      />
+                      {activeTab === "cargo" ? (
+                        <CargoCatalogPanel
+                          ships={summary?.ships ?? {}}
+                          defs={defs}
+                          currentTurn={viewTurn}
+                          canTransport={gameState.planets.size >= 2}
+                          onTransport={handleOpenTransport}
+                        />
+                      ) : (
+                        <TabbedItemGrid
+                          availableItems={availableItems}
+                          onQueueItem={handleQueueItem}
+                          onQueueWait={handleQueueWait}
+                          canQueueItem={canQueueItem}
+                          activeTab={activeTab}
+                        />
+                      )}
                     </div>
 
                     <div className={`min-w-0 ${mobileView === "queue" ? "block" : "hidden md:block"}`} data-export-target="planet-queue">
-                      <TabbedLaneDisplay
-                        buildingLane={enrichedBuildingLane}
-                        shipLane={enrichedShipLane}
-                        colonistLane={enrichedColonistLane}
-                        researchLane={enrichedResearchLane}
-                        currentTurn={viewTurn}
-                        onCancel={handleCancelItem}
-                        onQuantityChange={handleQuantityChange}
-                        getMaxQuantity={getMaxQuantity}
-                        onReorder={handleReorder}
-                        onClearLane={(laneId) => setPendingConfirm({ kind: "clear", laneId })}
-                        disabled={false}
-                        defs={defs}
-                        activeTab={activeTab}
-                        onTurnClick={setViewTurn}
-                        maxTurn={timelineMaxTurn}
-                        onDropGridItem={handleQueueItem}
-                        reorderPlan={reorderPlan}
-                        onUndo={handleUndo}
-                        undoLabel={undoLabel}
-                      />
+                      {activeTab === "cargo" ? (
+                        <CargoQueuePanel
+                          transfers={currentPlanetTransfers}
+                          currentTurn={viewTurn}
+                          onTurnClick={setViewTurn}
+                          onCancelTransfer={handleCancelTransfer}
+                        />
+                      ) : (
+                        <TabbedLaneDisplay
+                          buildingLane={enrichedBuildingLane}
+                          shipLane={enrichedShipLane}
+                          colonistLane={enrichedColonistLane}
+                          researchLane={enrichedResearchLane}
+                          currentTurn={viewTurn}
+                          onCancel={handleCancelItem}
+                          onQuantityChange={handleQuantityChange}
+                          getMaxQuantity={getMaxQuantity}
+                          onReorder={handleReorder}
+                          onClearLane={(laneId) => setPendingConfirm({ kind: "clear", laneId })}
+                          disabled={false}
+                          defs={defs}
+                          activeTab={activeTab}
+                          onTurnClick={setViewTurn}
+                          maxTurn={timelineMaxTurn}
+                          onDropGridItem={handleQueueItem}
+                          reorderPlan={reorderPlan}
+                          onUndo={handleUndo}
+                          undoLabel={undoLabel}
+                        />
+                      )}
                     </div>
                   </div>
                 </>
@@ -3119,6 +3167,7 @@ export default function Home() {
             colonist: enrichedColonistLane?.entries ?? [],
             research: enrichedResearchLane?.entries ?? [],
           }}
+          cargoTransfers={currentPlanetTransfers}
           problems={planProblems}
           nameOf={nameOfItem}
           statsAt={overviewStatsAt}

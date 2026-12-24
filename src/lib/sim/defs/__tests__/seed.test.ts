@@ -296,7 +296,7 @@ describe('Seed Functions', () => {
   });
 
   describe('game data updates (new game version)', () => {
-    it('defines the Spy Centre as a 16-turn, buildable-many structure that needs an Outpost', () => {
+    it('defines the Spy Centre as a 16-turn, buildable-many structure with no building prerequisites', () => {
       const spy = defs.spy_centre;
 
       expect(spy.name).toBe('Spy Centre');
@@ -304,7 +304,7 @@ describe('Seed Functions', () => {
       expect(spy.durationTurns).toBe(16);
       expect(spy.costsPerUnit).toMatchObject({ metal: 6000, mineral: 4000, workers: 3000, space: 2 });
       expect(spy.upkeepPerUnit.energy).toBe(100);
-      expect(spy.prerequisites).toContain('outpost');
+      expect(spy.prerequisites).toEqual([]);
       expect(spy.unique).toBe(false);
     });
 
@@ -342,7 +342,7 @@ describe('Seed Functions', () => {
 
     it('defines the Queue Length chain QL5–QL10 (14 turns each) raising the queue length', () => {
       const expected: Array<[string, number, string[]]> = [
-        ['ql_5', 10000, []],
+        ['ql_5', 10000, ['planet_management']],
         ['ql_6', 20000, ['ql_5']],
         ['ql_7', 50000, ['ql_6']],
         ['ql_8', 100000, ['ql_7']],

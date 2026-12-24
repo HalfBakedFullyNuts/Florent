@@ -450,7 +450,7 @@ export function getGlobalResearchLaneView(gameState: GameState, turn: number): L
   const entries: Array<{ entry: LaneView['entries'][number]; order: number }> = [];
   let order = 0;
 
-  const addEntry = (item: WorkItem) => {
+  const addEntry = (item: WorkItem, isStalledPending: boolean = false) => {
     const start = item.startTurn;
     const finish = item.completionTurn;
     let status: 'pending' | 'active' | 'completed' = 'pending';
@@ -460,12 +460,29 @@ export function getGlobalResearchLaneView(gameState: GameState, turn: number): L
       status = 'active';
     }
 
+    const defs = getDefs();
+    const def = item.isWait ? undefined : defs[item.itemId];
+    let invalid: boolean | undefined;
+    let invalidReason: string | undefined;
+    let missingPrereqs: string[] | undefined;
+
+    if (isStalledPending && def && start === undefined) {
+      const missing = (def.prerequisites ?? []).filter(
+        (prereqId) => !planSnapshot.completed.includes(prereqId),
+      );
+      if (missing.length > 0) {
+        invalid = true;
+        missingPrereqs = missing;
+        invalidReason = `Missing prerequisite: ${missing.map((id) => defs[id]?.name ?? id).join(', ')}`;
+      }
+    }
+
     entries.push({
       order: order++,
       entry: {
         id: item.id,
         itemId: item.itemId,
-        itemName: item.isWait ? 'Wait' : getDefs()[item.itemId]?.name || item.itemId,
+        itemName: item.isWait ? 'Wait' : def?.name || item.itemId,
         status,
         quantity: item.quantity,
         turnsRemaining: item.turnsRemaining,
@@ -475,6 +492,9 @@ export function getGlobalResearchLaneView(gameState: GameState, turn: number): L
         completionTurn: item.completionTurn,
         isWait: item.isWait,
         isAutoWait: item.isAutoWait,
+        invalid,
+        invalidReason,
+        missingPrereqs,
       },
     });
   };
@@ -488,7 +508,7 @@ export function getGlobalResearchLaneView(gameState: GameState, turn: number): L
   }
 
   for (const pending of planSnapshot.lane.pendingQueue) {
-    addEntry(pending);
+    addEntry(pending, true);
   }
 
   entries.sort((a, b) => {
@@ -522,10 +542,24 @@ export function canQueueGlobalResearch(gameState: GameState, itemId: string): { 
   return { allowed: true };
 }
 
-export function queueGlobalResearch(gameState: GameState, itemId: string, preserveId?: string): GameState {
-  const check = canQueueGlobalResearch(gameState, itemId);
-  if (!check.allowed) throw new Error(check.reason || 'Cannot queue research');
+export function queueGlobalResearch(
+  gameState: GameState,
+  itemId: string,
+  preserveId?: string,
+  options?: { force?: boolean }
+): GameState {
   const def = getDefs()[itemId];
+  if (!def || def.lane !== 'research') throw new Error('Unknown research');
+  if (options?.force) {
+    const lane = gameState.globalResearch.lane;
+    const completed = gameState.globalResearch.completed || [];
+    if (completed.includes(itemId) || isResearchQueuedOrActive(lane, itemId)) {
+      return gameState;
+    }
+  } else {
+    const check = canQueueGlobalResearch(gameState, itemId);
+    if (!check.allowed) throw new Error(check.reason || 'Cannot queue research');
+  }
   const item: WorkItem = {
     id: preserveId ?? generateWorkItemId(),
     itemId,

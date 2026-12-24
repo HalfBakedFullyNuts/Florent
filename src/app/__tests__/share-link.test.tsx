@@ -248,8 +248,11 @@ describe("share link flow", () => {
     expect(
       screen.getByRole("heading", { name: /research/i }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /cargo/i }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("shared-lane-board")).toHaveClass(
-      "xl:grid-cols-4",
+      "xl:grid-cols-5",
     );
     const summary = screen.getByLabelText(/build list summary/i);
     expect(within(summary).getByText("Build list")).toBeInTheDocument();
@@ -278,7 +281,7 @@ describe("share link flow", () => {
       ).toContain("Home pop T200");
     });
     const sharedLaneBoard = screen.getByTestId("shared-lane-board");
-    expect(within(sharedLaneBoard).getByText("4T")).toBeInTheDocument();
+    expect(within(sharedLaneBoard).getAllByText("4T").length).toBeGreaterThanOrEqual(1);
     expect(within(sharedLaneBoard).queryByText("0T")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Add to Queue$/i)).not.toBeInTheDocument();
 

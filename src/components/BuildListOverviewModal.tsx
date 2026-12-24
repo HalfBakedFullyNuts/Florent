@@ -6,7 +6,7 @@ import { AlertTriangle, ListTree } from 'lucide-react';
 import { Modal } from './ui/Modal';
 import { RESOURCE_META, formatSigned, formatThousands } from './ui/resources';
 import { LANE_CONFIG } from '../lib/constants/lanes';
-import { buildOverviewRows, OVERVIEW_LANES, type OverviewRow } from '../lib/game/buildListOverview';
+import { buildOverviewRows, OVERVIEW_LANES, type OverviewCargoAction, type OverviewRow } from '../lib/game/buildListOverview';
 import { describePlanProblem, type PlanProblem } from '../lib/game/planDiagnostics';
 import type { LaneEntry } from '../lib/game/selectors';
 import type { LaneId } from '../lib/sim/engine/types';
@@ -24,6 +24,7 @@ export interface TurnStats {
 export interface BuildListOverviewModalProps {
   planetName: string;
   lanes: Record<LaneId, LaneEntry[]>;
+  cargoTransfers?: OverviewCargoAction[];
   problems: PlanProblem[];
   nameOf: (itemId: string) => string;
   statsAt: (turn: number) => TurnStats | null;
@@ -32,8 +33,8 @@ export interface BuildListOverviewModalProps {
 }
 
 /** The whole build list of one planet: lanes side by side, rows by start turn, problems highlighted. */
-export function BuildListOverviewModal({ planetName, lanes, problems, nameOf, statsAt, onJumpToTurn, onClose }: BuildListOverviewModalProps) {
-  const rows = useMemo(() => buildOverviewRows(lanes, problems), [lanes, problems]);
+export function BuildListOverviewModal({ planetName, lanes, cargoTransfers = [], problems, nameOf, statsAt, onJumpToTurn, onClose }: BuildListOverviewModalProps) {
+  const rows = useMemo(() => buildOverviewRows(lanes, problems, cargoTransfers), [lanes, problems, cargoTransfers]);
   return (
     <Modal
       onClose={onClose}
@@ -44,13 +45,14 @@ export function BuildListOverviewModal({ planetName, lanes, problems, nameOf, st
     >
       {problems.length > 0 && <ProblemSummary problems={problems} nameOf={nameOf} />}
       <div className="scroll-nebula max-h-[65vh] overflow-auto rounded-ctl border border-filament">
-        <table aria-label={`Build list of ${planetName}`} className="w-full min-w-[44rem] border-collapse text-sm">
+        <table aria-label={`Build list of ${planetName}`} className="w-full min-w-[54rem] border-collapse text-sm">
           <thead className="sticky top-0 z-10 bg-dust">
             <tr>
               <th scope="col" className="eyebrow w-20 px-3 py-2 text-left">Turn</th>
               {OVERVIEW_LANES.map((laneId) => (
                 <th key={laneId} scope="col" className="eyebrow px-3 py-2 text-left">{LANE_CONFIG[laneId].title}</th>
               ))}
+              <th scope="col" className="eyebrow px-3 py-2 text-left">Cargo</th>
             </tr>
           </thead>
           <tbody>
@@ -89,7 +91,10 @@ interface RowProps {
 }
 
 function OverviewTableRow({ row, nameOf, statsAt, onJumpToTurn }: RowProps) {
-  const hasProblem = row.problems.length > 0 || OVERVIEW_LANES.some((laneId) => row.cells[laneId].some((entry) => entry.invalid));
+  const hasProblem =
+    row.problems.length > 0 ||
+    OVERVIEW_LANES.some((laneId) => row.cells[laneId].some((entry) => entry.invalid)) ||
+    row.cargo.some((tr) => Boolean(tr.warning));
   return (
     <tr data-problem={hasProblem ? 'true' : undefined} className={`border-t border-filament/60 align-top ${hasProblem ? 'bg-danger/6' : ''}`}>
       <th scope="row" className="px-3 py-2 text-left font-semibold">
@@ -106,7 +111,43 @@ function OverviewTableRow({ row, nameOf, statsAt, onJumpToTurn }: RowProps) {
           })}
         </td>
       ))}
+      <td className="px-3 py-2">
+        {row.cargo.map((tr) => <OverviewCargoEntry key={tr.id} transfer={tr} onJumpToTurn={onJumpToTurn} />)}
+      </td>
     </tr>
+  );
+}
+
+function OverviewCargoEntry({ transfer, onJumpToTurn }: { transfer: OverviewCargoAction; onJumpToTurn: (turn: number) => void }) {
+  const arrow = transfer.direction === 'out' ? '→' : '←';
+  const color = transfer.direction === 'out' ? 'text-res-energy' : 'text-oiii';
+  return (
+    <div className="mb-1 last:mb-0 text-ink">
+      <span className={`font-semibold ${color}`}>{arrow} {transfer.peerName}</span>
+      <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-ink-3">
+        <button
+          type="button"
+          onClick={() => onJumpToTurn(transfer.departureTurn)}
+          title={`Jump to departure turn T${transfer.departureTurn}`}
+          className="rounded-sm font-semibold text-halpha-soft hover:underline"
+        >
+          T{transfer.departureTurn}
+        </button>
+        <span aria-hidden="true">→</span>
+        <button
+          type="button"
+          onClick={() => onJumpToTurn(transfer.arrivalTurn)}
+          title={`Jump to arrival turn T${transfer.arrivalTurn}`}
+          className="rounded-sm font-semibold text-oiii hover:underline"
+        >
+          T{transfer.arrivalTurn}
+        </button>
+      </span>
+      <p className="text-xs text-ink-2">
+        {transfer.shipCount}× {transfer.shipName} ({transfer.cargoSummary || 'Empty'})
+      </p>
+      {transfer.warning && <p className="text-xs font-semibold text-danger">{transfer.warning}</p>}
+    </div>
   );
 }
 

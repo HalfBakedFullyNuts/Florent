@@ -126,7 +126,7 @@ export function TransportModal({
   const minTicksForDest = selectedDest
     ? Math.max(MIN_TRAVEL_TICKS, selectedDest.startTurn - source.departureTurn)
     : MIN_TRAVEL_TICKS;
-  const canSubmit = Boolean(selectedDest) && !arrivesTooEarly && totalLoaded > 0 && source.availableShips >= 1;
+  const canSubmit = Boolean(selectedDest) && !arrivesTooEarly && source.availableShips >= 1;
 
   const updateCargoField = useCallback((key: TransportCargoKey, raw: string) => {
     const parsed = parseInt(raw, 10);
@@ -173,7 +173,7 @@ export function TransportModal({
       eyebrow="Transport mission"
       title={`Load ${shipName}`}
       titleId="transport-modal-title"
-      description={`Load resources and colonists on ${source.name} at T${source.departureTurn}. Each cargo type has its own capacity.`}
+      description={`Load resources and colonists on ${source.name} at T${source.departureTurn}, or leave cargo empty to relocate ships.`}
       icon={<Package className="h-5 w-5" />}
       widthClass="max-w-2xl"
       footer={
@@ -245,7 +245,7 @@ export function TransportModal({
             {selectedDest ? `${selectedDest.name} · T${arrivalTurn}` : `T${arrivalTurn}`}
           </span>
           <span className="text-xs text-ink-3">
-            ({clampedShips}× {shipName} moves to destination and unloads)
+            ({clampedShips}× {shipName} {totalLoaded > 0 ? 'moves to destination and unloads' : 'relocates empty to destination'})
           </span>
         </div>
 

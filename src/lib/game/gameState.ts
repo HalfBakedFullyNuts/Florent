@@ -28,7 +28,6 @@ import {
   TRANSPORT_CARGO_KEYS,
   type TransportCargo,
   type TransportShipId,
-  getTotalTransportCargo,
   getTransportCapacity,
   isTransportShipId,
   normalizeTransportCargo,
@@ -585,7 +584,36 @@ function applyInvasionDeparture(state: PlanetState, soldierCost: number): void {
   state.population.soldiers = Math.max(0, state.population.soldiers - soldierCost);
 }
 
+function computeTransferLoadShortfall(state: PlanetState, transfer: PlanetTransfer): string | null {
+  const { cargo, shipId, shipCount, departureTurn } = transfer;
+  const issues: string[] = [];
+  const availableShips = state.completedCounts[shipId] ?? 0;
+  if (availableShips < shipCount) {
+    const shipName = getDefs()[shipId]?.name ?? shipId;
+    issues.push(`${shipName}: need ${shipCount}, have ${availableShips}`);
+  }
+  const checks: Array<[string, number, number]> = [
+    ['metal', cargo.metal, Math.floor(state.stocks.metal)],
+    ['mineral', cargo.mineral, Math.floor(state.stocks.mineral)],
+    ['food', cargo.food, Math.floor(state.stocks.food)],
+    ['energy', cargo.energy, Math.floor(state.stocks.energy)],
+    ['idle workers', cargo.workers, Math.floor(state.population.workersIdle)],
+    ['soldiers', cargo.soldiers, Math.floor(state.population.soldiers)],
+    ['scientists', cargo.scientists, Math.floor(state.population.scientists)],
+  ];
+  for (const [label, need, have] of checks) {
+    if (need > have) {
+      issues.push(`${label}: need ${need}, have ${have}`);
+    }
+  }
+  return issues.length > 0 ? `T${departureTurn} departure short — ${issues.join('; ')}` : null;
+}
+
 function applyTransferLoad(state: PlanetState, transfer: PlanetTransfer): void {
+  const shortfall = computeTransferLoadShortfall(state, transfer);
+  if (shortfall) {
+    state.transferWarnings = { ...(state.transferWarnings ?? {}), [transfer.id]: shortfall };
+  }
   const { cargo, shipId, shipCount } = transfer;
   state.stocks.metal = Math.max(0, state.stocks.metal - cargo.metal);
   state.stocks.mineral = Math.max(0, state.stocks.mineral - cargo.mineral);
@@ -791,21 +819,30 @@ export function createInitialGameState(): GameState {
 /**
  * Add a new planet to the game
  */
-export function addPlanet(gameState: GameState, config: PlanetConfig): GameState {
+export function addPlanet(
+  gameState: GameState,
+  config: PlanetConfig,
+  options?: { force?: boolean }
+): GameState {
   let effectiveConfig = config;
   let expansionPlan: PlanetExpansionPlan | null = null;
 
   if (config.expansion) {
-    expansionPlan = planPlanetExpansion(
-      gameState,
-      config,
-      gameState.currentPlanetId
-    );
-    effectiveConfig = expansionPlan.config;
+    try {
+      expansionPlan = planPlanetExpansion(
+        gameState,
+        config,
+        gameState.currentPlanetId
+      );
+      effectiveConfig = expansionPlan.config;
+    } catch (err) {
+      if (!options?.force) throw err;
+      effectiveConfig = { ...config, startTurn: Math.max(1, Math.floor(config.startTurn) || 1) };
+    }
   }
 
   const requestedPlanetNumber = gameState.planets.size + 1;
-  if (requestedPlanetNumber > BASE_PLANET_LIMIT) {
+  if (!options?.force && requestedPlanetNumber > BASE_PLANET_LIMIT) {
     const effectiveLimit = getPlanetLimitAtTurn(
       gameState,
       effectiveConfig.startTurn
@@ -849,6 +886,20 @@ export function addPlanet(gameState: GameState, config: PlanetConfig): GameState
         applyOutpostDeparture(s);
       }
     });
+  } else if (options?.force && effectiveConfig.expansion?.sourcePlanetIndex !== undefined && effectiveConfig.expansion.departureTurn !== undefined) {
+    const sourceId = getPlanetIdByIndex(nextState, effectiveConfig.expansion.sourcePlanetIndex);
+    const source = sourceId ? nextState.planets.get(sourceId) : undefined;
+    const depTurn = Math.max(source?.startTurn ?? 1, Math.floor(effectiveConfig.expansion.departureTurn));
+    if (sourceId && source?.timeline) {
+      const exp = effectiveConfig.expansion;
+      nextState = applyPlanetEventAtTurn(nextState, sourceId, depTurn, (s) => {
+        if (exp.method === 'invasion') {
+          applyInvasionDeparture(s, Math.max(1, Math.floor(exp.soldierCost ?? 1)));
+        } else {
+          applyOutpostDeparture(s);
+        }
+      });
+    }
   }
 
   return nextState;
@@ -856,7 +907,8 @@ export function addPlanet(gameState: GameState, config: PlanetConfig): GameState
 
 function validateTransferInput(
   gameState: GameState,
-  input: PlanetTransferInput
+  input: PlanetTransferInput,
+  force: boolean = false
 ): {
   sourcePlanetId: string;
   destPlanetId: string;
@@ -877,43 +929,43 @@ function validateTransferInput(
   if (!isTransportShipId(input.shipId)) {
     throw new Error(`Unsupported transport ship: ${input.shipId}`);
   }
-  const shipCount = Math.floor(input.shipCount);
-  if (!Number.isFinite(shipCount) || shipCount < 1) {
+  const shipCount = Math.max(1, Math.floor(input.shipCount) || 0);
+  if (!force && (!Number.isFinite(input.shipCount) || Math.floor(input.shipCount) < 1)) {
     throw new Error('At least 1 transport ship is required.');
   }
-  const travelTicks = Math.floor(input.travelTicks);
-  if (!Number.isFinite(travelTicks) || travelTicks < MIN_TRAVEL_TICKS) {
+  const travelTicks = Math.max(MIN_TRAVEL_TICKS, Math.floor(input.travelTicks) || 0);
+  if (!force && (!Number.isFinite(input.travelTicks) || Math.floor(input.travelTicks) < MIN_TRAVEL_TICKS)) {
     throw new Error(`Travel time must be at least ${MIN_TRAVEL_TICKS} tick.`);
   }
-  const departureTurn = Math.floor(input.departureTurn);
-  if (departureTurn < sourcePlanet.startTurn) {
+  const rawDeparture = Math.floor(input.departureTurn);
+  const departureTurn = force ? Math.max(sourcePlanet.startTurn, rawDeparture || sourcePlanet.startTurn) : rawDeparture;
+  if (!force && departureTurn < sourcePlanet.startTurn) {
     throw new Error(`Departure turn T${departureTurn} is before source planet starts (T${sourcePlanet.startTurn}).`);
   }
   const arrivalTurn = departureTurn + travelTicks;
-  if (arrivalTurn < destPlanet.startTurn) {
+  if (!force && arrivalTurn < destPlanet.startTurn) {
     throw new Error(
       `Transfer arrives on T${arrivalTurn}, before ${destPlanet.name} exists (start turn T${destPlanet.startTurn}).`
     );
   }
   const cargo = normalizeTransportCargo(input.cargo);
-  if (getTotalTransportCargo(cargo) <= 0) {
-    throw new Error('Load at least 1 unit of cargo or colonists to send a transport.');
-  }
-  const capacity = getTransportCapacity(input.shipId, shipCount);
-  for (const key of TRANSPORT_CARGO_KEYS) {
-    if (cargo[key] > capacity[key]) {
-      throw new Error(`Cargo exceeds ship capacity for ${key} (max ${capacity[key]}).`);
+  if (!force) {
+    const capacity = getTransportCapacity(input.shipId, shipCount);
+    for (const key of TRANSPORT_CARGO_KEYS) {
+      if (cargo[key] > capacity[key]) {
+        throw new Error(`Cargo exceeds ship capacity for ${key} (max ${capacity[key]}).`);
+      }
     }
+    const sourceState = sourcePlanet.timeline.getStateAtTurn(departureTurn);
+    if (!sourceState) {
+      throw new Error(`Source planet has no simulated state on turn ${departureTurn}.`);
+    }
+    const availableShips = sourceState.completedCounts[input.shipId] ?? 0;
+    if (availableShips < shipCount) {
+      throw new Error(`Not enough ${input.shipId} ships on turn ${departureTurn} (need ${shipCount}, have ${availableShips}).`);
+    }
+    validateSourceCargoAvailability(sourceState, cargo, departureTurn);
   }
-  const sourceState = sourcePlanet.timeline.getStateAtTurn(departureTurn);
-  if (!sourceState) {
-    throw new Error(`Source planet has no simulated state on turn ${departureTurn}.`);
-  }
-  const availableShips = sourceState.completedCounts[input.shipId] ?? 0;
-  if (availableShips < shipCount) {
-    throw new Error(`Not enough ${input.shipId} ships on turn ${departureTurn} (need ${shipCount}, have ${availableShips}).`);
-  }
-  validateSourceCargoAvailability(sourceState, cargo, departureTurn);
   return {
     sourcePlanetId,
     destPlanetId,
@@ -947,10 +999,11 @@ function validateSourceCargoAvailability(
 export function addTransfer(
   gameState: GameState,
   input: PlanetTransferInput,
-  preserveId?: string
+  preserveId?: string,
+  options?: { force?: boolean }
 ): { gameState: GameState; transferId: string } {
   const { sourcePlanetId, destPlanetId, normalized } =
-    validateTransferInput(gameState, input);
+    validateTransferInput(gameState, input, options?.force);
 
   const transferId = preserveId ?? `tr_${gameState.nextTransferId}`;
   const transfer: PlanetTransfer = { id: transferId, ...normalized };

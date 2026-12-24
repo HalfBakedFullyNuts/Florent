@@ -25,11 +25,16 @@ const stats: TurnStats = {
   population: { workers: 30000, soldiers: 0, scientists: 250 },
 };
 
-function renderOverview(statsAt = vi.fn(() => stats), onJumpToTurn = vi.fn()) {
+function renderOverview(
+  statsAt = vi.fn(() => stats),
+  onJumpToTurn = vi.fn(),
+  cargoTransfers: React.ComponentProps<typeof BuildListOverviewModal>['cargoTransfers'] = [],
+) {
   render(
     <BuildListOverviewModal
       planetName="Homeworld"
       lanes={lanes}
+      cargoTransfers={cargoTransfers}
       problems={[{ kind: 'NEGATIVE_ENERGY', turn: 21, endTurn: 24, detail: 'net energy -40/turn' }]}
       nameOf={(id) => id}
       statsAt={statsAt}
@@ -41,14 +46,34 @@ function renderOverview(statsAt = vi.fn(() => stats), onJumpToTurn = vi.fn()) {
 }
 
 describe('BuildListOverviewModal', () => {
-  it('shows every lane side by side, one row per start turn', () => {
-    renderOverview();
+  it('shows every lane side by side including Cargo right of Research, one row per start turn', () => {
+    renderOverview(vi.fn(() => stats), vi.fn(), [
+      {
+        id: 'tr_1',
+        direction: 'out',
+        peerName: 'P2 Colony',
+        shipName: 'Freighter',
+        shipCount: 1,
+        departureTurn: 1,
+        arrivalTurn: 6,
+        cargoSummary: 'Empty',
+      },
+    ]);
     const table = screen.getByRole('table', { name: /Build list of Homeworld/i });
-    expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Turn', 'Structures', 'Ships', 'Colonists', 'Research']);
+    expect(within(table).getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      'Turn',
+      'Structures',
+      'Ships',
+      'Colonists',
+      'Research',
+      'Cargo',
+    ]);
 
     const firstRow = within(table).getByRole('row', { name: /^T1\b/ });
     expect(firstRow).toHaveTextContent('Farm');
     expect(firstRow).toHaveTextContent('Scientist ×100');
+    expect(firstRow).toHaveTextContent('→ P2 Colony');
+    expect(firstRow).toHaveTextContent('1× Freighter (Empty)');
   });
 
   it('shows planet stats for a turn on hover', () => {

@@ -190,4 +190,27 @@ describe('Home page', () => {
     // After clicking, counter should show "1"
     expect(awooButton).toHaveTextContent('1');
   });
+
+  it('keeps the viewed turn unchanged when switching between planets', async () => {
+    render(<Home />);
+
+    // Colonize P2 from Outpost Ship on T1 (16 ticks default -> P2 starts on T17)
+    fireEvent.click(screen.getByRole('button', { name: /outpost ship: colonize/i }));
+    fireEvent.click(screen.getByRole('button', { name: /launch colonization/i }));
+
+    // New planet starts on T17; advance viewed turn to T25
+    const turnInput = screen.getByLabelText(/^Turn$/i) as HTMLInputElement;
+    expect(turnInput.value).toBe('17');
+
+    fireEvent.change(turnInput, { target: { value: '25' } });
+    expect(turnInput.value).toBe('25');
+
+    // Switch back to Homeworld (P1) — viewed turn must stay T25, not reset to T1
+    fireEvent.click(screen.getByRole('button', { name: /Switch to P1/i }));
+    expect((screen.getByLabelText(/^Turn$/i) as HTMLInputElement).value).toBe('25');
+
+    // Switch back to P2 — viewed turn must still be T25
+    fireEvent.click(screen.getByRole('button', { name: /Switch to P2/i }));
+    expect((screen.getByLabelText(/^Turn$/i) as HTMLInputElement).value).toBe('25');
+  });
 });

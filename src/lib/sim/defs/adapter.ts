@@ -37,6 +37,8 @@ interface RawEffect {
   type: string;
   category?: string;
   amount?: number;
+  attribute?: string;
+  value?: number;
 }
 
 interface RawUnit {
@@ -50,6 +52,7 @@ interface RawUnit {
     workers_occupied?: number;
   };
   requirements: RawRequirement[];
+  max_per_planet?: number | null;
 }
 
 interface RawStructure {
@@ -154,7 +157,7 @@ function convertUnit(raw: RawUnit): ItemDefinition {
     colonistKind,
     isAbundanceScaled: false, // Units don't have abundance-scaled production
     prerequisites,
-    unique: false, // Units are never unique per planet
+    unique: raw.max_per_planet === 1,
   };
 
   return def;
@@ -218,6 +221,11 @@ function convertStructure(raw: RawStructure): ItemDefinition {
         } else if (spaceType === 'orbital') {
           effects.space_orbital_cap = effect.amount || 0;
         }
+      } else if (effect.type === 'MODIFY_ATTRIBUTE' && typeof effect.value === 'number') {
+        if (effect.attribute === 'metal_abundance') effects.abundance_metal = effect.value;
+        else if (effect.attribute === 'mineral_abundance') effects.abundance_mineral = effect.value;
+        else if (effect.attribute === 'food_abundance') effects.abundance_food = effect.value;
+        else if (effect.attribute === 'energy_abundance') effects.abundance_energy = effect.value;
       }
     }
   }

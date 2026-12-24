@@ -14,11 +14,13 @@ export interface PlanetTransferDisplay {
   id: string;
   direction: 'out' | 'in';
   peerName: string;
+  shipId?: TransportShipId;
   shipName: string;
   shipCount: number;
   departureTurn: number;
   arrivalTurn: number;
   cargoSummary: string;
+  warning?: string;
 }
 
 export interface PlanetDashboardProps {
@@ -42,6 +44,8 @@ export interface PlanetDashboardProps {
   /** Transfers departing from or arriving at the currently viewed planet. */
   transfers?: PlanetTransferDisplay[];
   onCancelTransfer?: (transferId: string) => void;
+  /** Jumps the timeline when a user clicks a turn badge in fleet transfers. */
+  onTurnClick?: (turn: number) => void;
 }
 
 const SHIP_SORT_ORDER: Record<string, number> = {
@@ -168,6 +172,7 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
   canTransport,
   transfers,
   onCancelTransfer,
+  onTurnClick,
 }: PlanetDashboardProps) {
   const shipsList = useMemo(() => {
     return Object.entries(summary.ships)
@@ -262,13 +267,40 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-ink">
                       {tr.direction === 'out' ? `→ ${tr.peerName}` : `← ${tr.peerName}`}{' '}
-                      <span className="text-ink-3">
-                        T{tr.departureTurn}→T{tr.arrivalTurn}
-                      </span>
+                      {onTurnClick ? (
+                        <span className="inline-flex items-center gap-0.5 text-ink-3">
+                          <button
+                            type="button"
+                            onClick={() => onTurnClick(tr.departureTurn)}
+                            title={`Jump to departure turn T${tr.departureTurn}`}
+                            className="rounded-sm font-semibold text-halpha-soft hover:underline"
+                          >
+                            T{tr.departureTurn}
+                          </button>
+                          <span aria-hidden="true">→</span>
+                          <button
+                            type="button"
+                            onClick={() => onTurnClick(tr.arrivalTurn)}
+                            title={`Jump to arrival turn T${tr.arrivalTurn}`}
+                            className="rounded-sm font-semibold text-oiii hover:underline"
+                          >
+                            T{tr.arrivalTurn}
+                          </button>
+                        </span>
+                      ) : (
+                        <span className="text-ink-3">
+                          T{tr.departureTurn}→T{tr.arrivalTurn}
+                        </span>
+                      )}
                     </div>
                     <div className="truncate text-ink-2">
                       {tr.shipCount}× {tr.shipName} · {tr.cargoSummary}
                     </div>
+                    {tr.warning && (
+                      <div className="mt-0.5 text-[11px] font-semibold text-danger">
+                        {tr.warning}
+                      </div>
+                    )}
                   </div>
                   {onCancelTransfer && (
                     <button

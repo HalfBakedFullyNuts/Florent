@@ -44,6 +44,12 @@ export interface Effects {
   space_ground_cap?: number;
   space_orbital_cap?: number;
 
+  // Abundance bonuses (decimal, e.g. 0.5 = +50%)
+  abundance_metal?: number;
+  abundance_mineral?: number;
+  abundance_food?: number;
+  abundance_energy?: number;
+
   // Research effects
   planet_limit?: number; // Increases planet limit (for PL research)
   queue_length?: number; // Raises queue length (for QL research; display only)
@@ -164,6 +170,8 @@ export interface PlanetState {
   // time this state is visible, Phase 6 has restored them. UI uses this to render
   // stock values in italic so the player knows the figures were settled within the turn.
   activationUsedProjectedProduction?: boolean;
+  /** Per-turn warnings recorded when a scheduled transfer lacked ships or resources at departure. */
+  transferWarnings?: Record<string, string>;
 }
 
 // ============================================================================

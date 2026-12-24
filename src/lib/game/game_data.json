@@ -298,16 +298,16 @@
         {
           "type": "resource",
           "id": "metal",
-          "amount": 25000
+          "amount": 30000
         },
         {
           "type": "resource",
           "id": "mineral",
-          "amount": 18000
+          "amount": 20000
         }
       ],
       "build_requirements": {
-        "workers_occupied": 40000
+        "workers_occupied": 50000
       },
       "consumption": [],
       "requirements": [
@@ -491,7 +491,7 @@
         {
           "type": "resource",
           "id": "metal",
-          "amount": 30000
+          "amount": 300000
         },
         {
           "type": "resource",
@@ -540,13 +540,18 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "shipyard"
+        },
+        {
+          "type": "structure",
           "id": "space_dock"
         },
         {
           "type": "structure",
           "id": "heavy_weapons_factory"
         }
-      ]
+      ],
+      "max_per_planet": 1
     },
     {
       "id": "merchant",
@@ -1107,12 +1112,7 @@
           }
         ]
       },
-      "requirements": [
-        {
-          "type": "structure",
-          "id": "outpost"
-        }
-      ],
+      "requirements": [],
       "operations": {
         "production": [],
         "consumption": [
@@ -1302,7 +1302,7 @@
         }
       ],
       "build_requirements": {
-        "workers_occupied": 50000,
+        "workers_occupied": 40000,
         "space_cost": [
           {
             "type": "ground_space",
@@ -1468,11 +1468,11 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "launch_site"
+          "id": "outpost"
         },
         {
           "type": "structure",
-          "id": "colony"
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -1513,7 +1513,7 @@
         }
       ],
       "build_requirements": {
-        "workers_occupied": 40000,
+        "workers_occupied": 50000,
         "space_cost": [
           {
             "type": "ground_space",
@@ -1576,11 +1576,11 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "launch_site"
+          "id": "outpost"
         },
         {
           "type": "structure",
-          "id": "colony"
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -1642,7 +1642,7 @@
           {
             "type": "PROVIDE_HOUSING",
             "category": "soldier",
-            "amount": 400000
+            "amount": 250000
           },
           {
             "type": "UNLOCK_CATEGORY",
@@ -1650,7 +1650,7 @@
           }
         ]
       },
-      "max_per_planet": null,
+      "max_per_planet": 1,
       "description": "Unlocks soldier production"
     },
     {
@@ -1658,7 +1658,7 @@
       "name": "Hyperspace Beacon",
       "tier": 2.5,
       "is_advanced": true,
-      "build_time_turns": 16,
+      "build_time_turns": 24,
       "cost": [
         {
           "type": "resource",
@@ -1683,11 +1683,11 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "launch_site"
+          "id": "outpost"
         },
         {
           "type": "structure",
-          "id": "colony"
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -1809,7 +1809,7 @@
           {
             "type": "MODIFY_ATTRIBUTE",
             "attribute": "metal_abundance",
-            "value": 0.3
+            "value": 0.5
           }
         ]
       },
@@ -1862,7 +1862,7 @@
           {
             "type": "MODIFY_ATTRIBUTE",
             "attribute": "mineral_abundance",
-            "value": 0.3
+            "value": 0.5
           }
         ]
       },
@@ -1915,7 +1915,7 @@
           {
             "type": "MODIFY_ATTRIBUTE",
             "attribute": "food_abundance",
-            "value": 0.3
+            "value": 0.5
           }
         ]
       },
@@ -1957,18 +1957,12 @@
       ],
       "operations": {
         "production": [],
-        "consumption": [
-          {
-            "type": "resource",
-            "id": "energy",
-            "amount": 40
-          }
-        ],
+        "consumption": [],
         "effects": [
           {
             "type": "MODIFY_ATTRIBUTE",
             "attribute": "energy_abundance",
-            "value": 0.3
+            "value": 0.5
           }
         ]
       },
@@ -2047,7 +2041,10 @@
       "build_requirements": {
         "workers_occupied": 240000,
         "space_cost": [
-          { "type": "orbital_space", "amount": 4 }
+          {
+            "type": "orbital_space",
+            "amount": 4
+          }
         ]
       },
       "requirements": [
@@ -2149,7 +2146,11 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "metropolis"
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
         }
       ],
       "operations": {
@@ -2180,7 +2181,11 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "metropolis"
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
         }
       ],
       "operations": {
@@ -2202,7 +2207,7 @@
       "name": "Jump Gate",
       "tier": 3.5,
       "is_advanced": true,
-      "build_time_turns": 24,
+      "build_time_turns": 48,
       "cost": [
         {
           "type": "resource",
@@ -2455,6 +2460,70 @@
         "effects": []
       },
       "max_per_planet": 1
+    },
+    {
+      "id": "orbital_ring",
+      "name": "Orbital Ring",
+      "tier": 3,
+      "is_advanced": false,
+      "build_time_turns": 48,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "metal",
+          "amount": 480000
+        },
+        {
+          "type": "resource",
+          "id": "mineral",
+          "amount": 320000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 250000,
+        "space_cost": [
+          {
+            "type": "orbital_space",
+            "amount": 6
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
+          "id": "metropolis"
+        },
+        {
+          "type": "structure",
+          "id": "launch_site"
+        }
+      ],
+      "operations": {
+        "production": [],
+        "consumption": [],
+        "effects": [
+          {
+            "type": "PROVIDE_HOUSING",
+            "category": "worker",
+            "amount": 1500000
+          },
+          {
+            "type": "PROVIDE_HOUSING",
+            "category": "soldier",
+            "amount": 1000000
+          }
+        ]
+      },
+      "max_per_planet": 1,
+      "description": "Unique orbital megastructure providing massive worker and soldier housing."
     }
   ],
   "research": [
@@ -3883,7 +3952,9 @@
         "workers_occupied": 0
       },
       "consumption": [],
-      "requirements": [],
+      "requirements": [
+        "planet_management"
+      ],
       "operations": [
         {
           "type": "on_complete",
@@ -4267,6 +4338,34 @@
           "type": "on_complete",
           "effect": "unlock_structure",
           "item": "battleship"
+        }
+      ]
+    },
+    {
+      "id": "super_capital_ship_research",
+      "name": "Super Capital Ship Research",
+      "category": "research",
+      "tier": 3,
+      "build_time_turns": 28,
+      "cost": [
+        {
+          "type": "resource",
+          "id": "research_points",
+          "amount": 6000000
+        }
+      ],
+      "build_requirements": {
+        "workers_occupied": 0
+      },
+      "consumption": [],
+      "requirements": [
+        "battleship_research"
+      ],
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_unit",
+          "item": "command_carrier"
         }
       ]
     },

@@ -311,6 +311,48 @@ describe('Transport ship loading and unloading', () => {
     expect(colAfterArr.population.workersTotal).toBeGreaterThan(5000);
   });
 
+  test('allows freighter to relocate empty with zero cargo and round-trips through URL encoding', () => {
+    let state = setupTwoPlanetsWithInvadedColony();
+    const hwBefore = state.planets.get('planet-1')!.timeline!.getStateAtTurn(2)!;
+    const hwMetalBefore = hwBefore.stocks.metal;
+    const hwWorkersBefore = hwBefore.population.workersTotal;
+
+    const input = {
+      sourcePlanetIndex: 0,
+      destPlanetIndex: 1,
+      shipId: 'freighter' as const,
+      shipCount: 1,
+      departureTurn: 2,
+      travelTicks: 4,
+      cargo: createEmptyTransportCargo(),
+    };
+
+    const res = addTransfer(state, input);
+    state = res.gameState;
+
+    const hwAtDep = state.planets.get('planet-1')!.timeline!.getStateAtTurn(2)!;
+    const colBeforeArr = state.planets.get('planet-2')!.timeline!.getStateAtTurn(5)!;
+    const colAtArr = state.planets.get('planet-2')!.timeline!.getStateAtTurn(6)!;
+
+    // Ship moved without altering source stocks or workers
+    expect(hwAtDep.completedCounts.freighter ?? 0).toBe(0);
+    expect(hwAtDep.stocks.metal).toBeCloseTo(hwMetalBefore, 3);
+    expect(hwAtDep.population.workersTotal).toBe(hwWorkersBefore);
+
+    // Destination receives only the freighter at T6 (workers remain 0)
+    expect(colBeforeArr.completedCounts.freighter ?? 0).toBe(0);
+    expect(colAtArr.completedCounts.freighter).toBe(1);
+    expect(colAtArr.population.workersTotal).toBe(0);
+
+    // Compact share q4 round-trip preserves the empty relocation
+    const q4 = encodeCompactShareState(state);
+    const snap = decodeGameState(q4);
+    expect(snap).not.toBeNull();
+    const replayed = replayCommands(createInitialGameState(), snap!.cmds);
+    expect(replayed.transfers).toHaveLength(1);
+    expect(replayed.planets.get('planet-2')!.timeline!.getStateAtTurn(6)!.completedCounts.freighter).toBe(1);
+  });
+
   test('enforces per-ship cargo capacity, available ship count, and destination startTurn', () => {
     const state = setupTwoPlanetsWithInvadedColony();
 

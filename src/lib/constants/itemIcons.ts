@@ -44,6 +44,7 @@ const ITEM_ICON_MAP: Record<string, ItemIconConfig> = {
   strip_mineral_extractor:    { slug: 'strip-mineral-extractor',  dir: 'buildings' },
   hydroponics_dome:           { slug: 'hydroponics-dome',         dir: 'buildings' },
   solar_station:              { slug: 'solar-station',            dir: 'buildings' },
+  orbital_ring:               { slug: 'orbital-ring',             dir: 'buildings' },
 
   // ── Ships ───────────────────────────────────────────────────────────
   fighter:                    { slug: 'fighter',                  dir: 'units' },

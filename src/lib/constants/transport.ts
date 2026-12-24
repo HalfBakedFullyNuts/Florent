@@ -3,7 +3,7 @@
  * Each capacity applies independently per cargo type on a single ship ("each, every kind at once").
  */
 
-export const TRANSPORT_SHIP_IDS = ['freighter', 'merchant', 'trader'] as const;
+export const TRANSPORT_SHIP_IDS = ['freighter', 'merchant', 'trader', 'command_carrier'] as const;
 
 export type TransportShipId = (typeof TRANSPORT_SHIP_IDS)[number];
 
@@ -48,6 +48,15 @@ export const TRANSPORT_SHIP_CAPACITIES: Record<TransportShipId, TransportCargo> 
     workers: 160_000,
     soldiers: 160_000,
     scientists: 160_000,
+  },
+  command_carrier: {
+    metal: 960_000,
+    mineral: 640_000,
+    food: 320_000,
+    energy: 320_000,
+    workers: 320_000,
+    soldiers: 320_000,
+    scientists: 320_000,
   },
 };
 

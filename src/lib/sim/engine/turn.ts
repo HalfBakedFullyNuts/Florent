@@ -27,8 +27,9 @@ import { cloneState } from './helpers';
 export function runTurn(state: PlanetState, completionBuffer: CompletionBuffer): void {
   const currentTurn = state.currentTurn;
 
-  // Reset per-turn projected-activation flag (cloned from previous state, must be cleared)
+  // Reset per-turn flags/warnings (cloned from previous state, must be cleared)
   state.activationUsedProjectedProduction = false;
+  delete state.transferWarnings;
 
   // Phase 1: Process completions from previous turn
   const completedItems = completionBuffer.drain(currentTurn);

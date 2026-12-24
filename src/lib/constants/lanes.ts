@@ -26,6 +26,24 @@ export const LANE_CONFIG: Record<LaneId, LaneConfig> = {
 export const PRODUCTION_LANES: LaneId[] = ['building', 'ship', 'colonist'];
 
 /**
- * All lanes including research.
+ * All production & research lanes.
  */
 export const ALL_LANES: LaneId[] = ['building', 'ship', 'colonist', 'research'];
+
+/**
+ * UI workbench tabs: the 4 simulation lanes plus the Cargo lane to the right of Research.
+ */
+export type WorkbenchTab = LaneId | 'cargo';
+
+export const WORKBENCH_TABS: WorkbenchTab[] = [
+  'building',
+  'ship',
+  'colonist',
+  'research',
+  'cargo',
+];
+
+export const WORKBENCH_TAB_CONFIG: Record<WorkbenchTab, LaneConfig> = {
+  ...LANE_CONFIG,
+  cargo: { title: 'Cargo', icon: '📦' },
+};

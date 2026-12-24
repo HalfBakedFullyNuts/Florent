@@ -37,7 +37,7 @@ import {
 } from './gameState';
 import { GameController } from './commands';
 import { getDefs } from '../sim/engine/defsRegistry';
-import { cancelGlobalResearch, getGlobalResearchPlanView, queueGlobalResearch, queueGlobalResearchWait, reorderGlobalResearch } from './globalResearch';
+import { cancelGlobalResearch, getGlobalResearchPlanView, getResearchCompletionTurns, queueGlobalResearch, queueGlobalResearchWait, reorderGlobalResearch } from './globalResearch';
 import { getLaneView } from './selectors';
 import { LaneId } from '../sim/engine/types';
 import {
@@ -221,6 +221,8 @@ const V2_ITEM_IDS: readonly string[] = [
   'ship_sabotage',           // 149
   'building_sabotage',       // 150
   'counter_espionage_hunting', // 151
+  'orbital_ring',            // 152
+  'super_capital_ship_research', // 153
 ];
 
 const V2_ITEM_CODE: Record<string, number> = Object.fromEntries(
@@ -260,11 +262,13 @@ const TRANSPORT_SHIP_TO_CODE: Record<TransportShipId, number> = {
   freighter: 0,
   merchant: 1,
   trader: 2,
+  command_carrier: 3,
 };
 const TRANSPORT_SHIP_FROM_CODE: Record<number, TransportShipId> = {
   0: 'freighter',
   1: 'merchant',
   2: 'trader',
+  3: 'command_carrier',
 };
 
 // ---------------------------------------------------------------------------
@@ -1786,6 +1790,16 @@ export function replayCommands(
   // flush it before any repackQueue call (r commands), close all at the end.
   // This reduces N timeline recomputes per planet to 1.
   const planetBatchOpen = new Map<string, boolean>();
+  let cachedResearchCompletionTurns: Map<string, number> | null = null;
+  const getCachedResearchTurns = (): Map<string, number> => {
+    if (!cachedResearchCompletionTurns) {
+      cachedResearchCompletionTurns = getResearchCompletionTurns(gameState);
+    }
+    return cachedResearchCompletionTurns;
+  };
+  const invalidateResearchCache = (): void => {
+    cachedResearchCompletionTurns = null;
+  };
 
   const getPlanetId = (planetIdx: number): string | undefined =>
     Array.from(gameState.planets.keys())[planetIdx];
@@ -1846,14 +1860,34 @@ export function replayCommands(
           if (planet?.timeline) {
             ensureBatch(planetId);
             const controller = new GameController(planet, planet.timeline);
-            const researchGate = getLocalResearchGateForItem(gameState, itemId, planet.startTurn, getDefs());
-            const result = controller.queueItem(planet.startTurn, itemId, qty, {
+            const researchGate = getLocalResearchGateForItem(
+              gameState,
+              itemId,
+              planet.startTurn,
+              getDefs(),
+              getCachedResearchTurns(),
+            );
+            let result = controller.queueItem(planet.startTurn, itemId, qty, {
               preserveId: deterministicId,
               completedResearch: researchGate.completedResearch,
               scheduledResearch: researchGate.scheduledResearch,
               blockedResearch: researchGate.blockedResearch,
               minStartTurn: researchGate.minStartTurn,
             });
+            // Keep legacy plans intact when game rules tighten (e.g. new prereqs, costs,
+            // or energy changes): force-queue so planDiagnostics highlights what needs fixing
+            // instead of dropping the item. Duplicate unique items (PLANET_LIMIT_REACHED)
+            // still skip cleanly via onDrop so old homeworld lab saves stay compatible.
+            if (!result.success && result.reason && result.reason !== 'PLANET_LIMIT_REACHED' && result.reason !== 'INVALID_LANE') {
+              result = controller.queueItem(planet.startTurn, itemId, qty, {
+                force: true,
+                preserveId: deterministicId,
+                completedResearch: researchGate.completedResearch,
+                scheduledResearch: researchGate.scheduledResearch,
+                blockedResearch: researchGate.blockedResearch,
+                minStartTurn: researchGate.minStartTurn,
+              });
+            }
             if (!result.success) {
               onDrop?.({ planetIndex: planetIdx, itemId, quantity: qty, reason: result.reason ?? 'REJECTED' });
             }
@@ -1897,6 +1931,7 @@ export function replayCommands(
 
           if (laneId === 'research') {
             gameState = refreshLocalResearchGates(cancelGlobalResearch(gameState, entryId));
+            invalidateResearchCache();
             break;
           }
 
@@ -1934,6 +1969,7 @@ export function replayCommands(
 
           if (laneId === 'research') {
             gameState = refreshLocalResearchGates(reorderGlobalResearch(gameState, entryId, newIdx));
+            invalidateResearchCache();
             break;
           }
 
@@ -1959,7 +1995,13 @@ export function replayCommands(
           const config = 't' in rawConfig
             ? expandPlanetConfigV1(rawConfig as V1CompactPlanetConfig)
             : expandPlanetConfigV2(rawConfig as V2CompactPlanetConfig);
-          gameState = addPlanet(gameState, config);
+          try {
+            gameState = addPlanet(gameState, config);
+          } catch {
+            // Preserve legacy planets if balance changes shifted expansion timing or limits
+            gameState = addPlanet(gameState, config, { force: true });
+          }
+          invalidateResearchCache();
           break;
         }
 
@@ -1970,28 +2012,31 @@ export function replayCommands(
           transferSeqToId.set(transferSeqCounter, transferId);
           const shipId = TRANSPORT_SHIP_FROM_CODE[cmd[3] as number];
           if (!shipId) break;
-          const transferRes = addTransfer(
-            gameState,
-            {
-              sourcePlanetIndex: cmd[1] as number,
-              destPlanetIndex: cmd[2] as number,
-              shipId,
-              shipCount: cmd[4] as number,
-              departureTurn: cmd[5] as number,
-              travelTicks: cmd[6] as number,
-              cargo: {
-                metal: cmd[7] as number,
-                mineral: cmd[8] as number,
-                food: cmd[9] as number,
-                energy: cmd[10] as number,
-                workers: cmd[11] as number,
-                soldiers: cmd[12] as number,
-                scientists: cmd[13] as number,
-              },
+          const transferInput: PlanetTransferInput = {
+            sourcePlanetIndex: cmd[1] as number,
+            destPlanetIndex: cmd[2] as number,
+            shipId,
+            shipCount: cmd[4] as number,
+            departureTurn: cmd[5] as number,
+            travelTicks: cmd[6] as number,
+            cargo: {
+              metal: cmd[7] as number,
+              mineral: cmd[8] as number,
+              food: cmd[9] as number,
+              energy: cmd[10] as number,
+              workers: cmd[11] as number,
+              soldiers: cmd[12] as number,
+              scientists: cmd[13] as number,
             },
-            transferId
-          );
-          gameState = transferRes.gameState;
+          };
+          try {
+            gameState = addTransfer(gameState, transferInput, transferId).gameState;
+          } catch {
+            // Preserve legacy transfer chains even if balance changes shifted stocks/ships;
+            // applyTransferLoad records live departure warnings on the affected turn.
+            gameState = addTransfer(gameState, transferInput, transferId, { force: true }).gameState;
+          }
+          invalidateResearchCache();
           break;
         }
 
@@ -2000,6 +2045,7 @@ export function replayCommands(
           const transferId = transferSeqToId.get(cmd[1] as number);
           if (transferId) {
             gameState = removeTransfer(gameState, transferId);
+            invalidateResearchCache();
           }
           break;
         }
@@ -2029,7 +2075,20 @@ export function replayCommands(
           const itemId = typeof itemRef === 'number'
             ? V2_ITEM_IDS[itemRef] ?? ''
             : itemRef as string;
-          if (itemId) gameState = refreshLocalResearchGates(queueGlobalResearch(gameState, itemId, deterministicId));
+          if (itemId) {
+            try {
+              gameState = queueGlobalResearch(gameState, itemId, deterministicId);
+            } catch (err) {
+              // Keep legacy research entries whose prerequisites changed (e.g. ql_5 -> planet_management)
+              // so the Research lane highlights what needs fixing instead of dropping the chain.
+              if ((err as Error).message === 'REQ_MISSING') {
+                gameState = queueGlobalResearch(gameState, itemId, deterministicId, { force: true });
+              } else {
+                throw err;
+              }
+            }
+            invalidateResearchCache();
+          }
           break;
         }
 
@@ -2038,7 +2097,8 @@ export function replayCommands(
           const deterministicId = `__s${seqCounter}`;
           seqToEntryId.set(seqCounter, deterministicId);
           const turns = cmd[1] as number;
-          gameState = refreshLocalResearchGates(queueGlobalResearchWait(gameState, turns, deterministicId));
+          gameState = queueGlobalResearchWait(gameState, turns, deterministicId);
+          invalidateResearchCache();
           break;
         }
 
@@ -2062,6 +2122,7 @@ export function replayCommands(
           flushAllBatches();
           planetBatchOpen.clear();
           gameState = resetToHomeworld(gameState);
+          invalidateResearchCache();
           break;
         }
 
@@ -2072,6 +2133,7 @@ export function replayCommands(
             flushPlanetBatch(planetId); // flush before timeline is discarded with the planet
             planetBatchOpen.delete(planetId);
             try { gameState = removePlanet(gameState, planetId); } catch { /* skip invalid */ }
+            invalidateResearchCache();
           }
           break;
         }

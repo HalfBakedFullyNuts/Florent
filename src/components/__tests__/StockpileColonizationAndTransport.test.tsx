@@ -5,6 +5,8 @@ import { PlanetTabs } from '../PlanetTabs';
 import { PlanetDashboard } from '../PlanetDashboard';
 import { AddPlanetModal } from '../AddPlanetModal';
 import { TransportModal } from '../TransportModal';
+import { LaneTabs } from '../LaneTabs';
+import { CargoCatalogPanel, CargoQueuePanel } from '../CargoLanePanels';
 import { createInitialGameState } from '../../lib/game/gameState';
 import type { PlanetSummary } from '../../lib/game/selectors';
 
@@ -106,8 +108,9 @@ describe('PlanetDashboard Ships stockpile actions', () => {
     expect(onTransport).toHaveBeenCalledWith('freighter');
   });
 
-  it('displays scheduled transfers and invokes cancel callback', () => {
+  it('displays scheduled transfers with clickable turns and invokes cancel callback', () => {
     const onCancelTransfer = vi.fn();
+    const onTurnClick = vi.fn();
     render(
       <PlanetDashboard
         summary={BASE_SUMMARY}
@@ -125,11 +128,16 @@ describe('PlanetDashboard Ships stockpile actions', () => {
           },
         ]}
         onCancelTransfer={onCancelTransfer}
+        onTurnClick={onTurnClick}
       />,
     );
 
     expect(screen.getByText(/P2 Colony/i)).toBeInTheDocument();
-    expect(screen.getByText(/T2→T8/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'T2' }));
+    expect(onTurnClick).toHaveBeenCalledWith(2);
+    fireEvent.click(screen.getByRole('button', { name: 'T8' }));
+    expect(onTurnClick).toHaveBeenCalledWith(8);
+
     fireEvent.click(screen.getByRole('button', { name: /cancel transfer/i }));
     expect(onCancelTransfer).toHaveBeenCalledWith('tr_1');
   });
@@ -215,7 +223,7 @@ describe('AddPlanetModal custom travel ticks and invasion mode', () => {
 });
 
 describe('TransportModal loading and unloading', () => {
-  it('submits loaded cargo and blocks arrival before destination exists', () => {
+  it('allows empty freighter relocations as well as loaded cargo and blocks arrival before destination exists', () => {
     const onSubmit = vi.fn();
     render(
       <TransportModal
@@ -242,11 +250,34 @@ describe('TransportModal loading and unloading', () => {
     const workersInput = screen.getByLabelText(/workers/i);
     const submitBtn = screen.getByRole('button', { name: /send transport/i });
 
-    // Empty cargo -> disabled
-    expect(submitBtn).toBeDisabled();
+    // Empty cargo is allowed to relocate freighters empty
+    expect(submitBtn).toBeEnabled();
+    expect(screen.getByText(/relocates empty to destination/i)).toBeInTheDocument();
+
+    fireEvent.click(submitBtn);
+    expect(onSubmit).toHaveBeenCalledWith({
+      sourcePlanetIndex: 0,
+      destPlanetIndex: 1,
+      shipId: 'freighter',
+      shipCount: 1,
+      departureTurn: 2,
+      travelTicks: 16,
+      cargo: {
+        metal: 0,
+        mineral: 0,
+        food: 0,
+        energy: 0,
+        workers: 0,
+        soldiers: 0,
+        scientists: 0,
+      },
+    });
+
+    onSubmit.mockClear();
 
     fireEvent.change(workersInput, { target: { value: '5000' } });
     expect(submitBtn).toBeEnabled();
+    expect(screen.getByText(/moves to destination and unloads/i)).toBeInTheDocument();
 
     // Travel time 2 from T2 -> T4 < destination T6 -> blocked!
     fireEvent.change(ticksInput, { target: { value: '2' } });
@@ -275,5 +306,85 @@ describe('TransportModal loading and unloading', () => {
         scientists: 0,
       },
     });
+  });
+});
+
+describe('Cargo lane tab and panels', () => {
+  it('places Cargo tab immediately to the right of Research in LaneTabs', () => {
+    const onTabChange = vi.fn();
+    render(
+      <LaneTabs
+        activeTab="building"
+        onTabChange={onTabChange}
+        counts={{ cargo: 2 }}
+      />,
+    );
+
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.map((b) => b.textContent?.replace(/\d+$/, '').trim())).toEqual([
+      'Structures',
+      'Ships',
+      'Colonists',
+      'Research',
+      'Cargo',
+    ]);
+    expect(buttons[4]).toHaveTextContent('Cargo2');
+
+    fireEvent.click(buttons[4]);
+    expect(onTabChange).toHaveBeenCalledWith('cargo');
+  });
+
+  it('launches transport ships from CargoCatalogPanel and lists/cancels actions in CargoQueuePanel', () => {
+    const onTransport = vi.fn();
+    const onTurnClick = vi.fn();
+    const onCancelTransfer = vi.fn();
+
+    render(
+      <>
+        <CargoCatalogPanel
+          ships={{ freighter: 2, merchant: 0 }}
+          defs={DEFS}
+          currentTurn={3}
+          canTransport={true}
+          onTransport={onTransport}
+        />
+        <CargoQueuePanel
+          transfers={[
+            {
+              id: 'tr_empty',
+              direction: 'out',
+              peerName: 'P2 Colony',
+              shipId: 'freighter',
+              shipName: 'Freighter',
+              shipCount: 1,
+              departureTurn: 3,
+              arrivalTurn: 9,
+              cargoSummary: 'Empty',
+            },
+          ]}
+          currentTurn={3}
+          onTurnClick={onTurnClick}
+          onCancelTransfer={onCancelTransfer}
+        />
+      </>,
+    );
+
+    const sendFreighter = screen.getByRole('button', { name: /send freighter/i });
+    const sendMerchant = screen.getByRole('button', { name: /send merchant/i });
+    expect(sendFreighter).toBeEnabled();
+    expect(sendMerchant).toBeDisabled();
+
+    fireEvent.click(sendFreighter);
+    expect(onTransport).toHaveBeenCalledWith('freighter');
+
+    expect(screen.getByText(/To P2 Colony/i)).toBeInTheDocument();
+    expect(screen.getByText('Empty')).toBeInTheDocument();
+    expect(screen.getByText('In transit')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'T9' }));
+    expect(onTurnClick).toHaveBeenCalledWith(9);
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel transfer to P2 Colony/i }));
+    expect(onCancelTransfer).toHaveBeenCalledWith('tr_empty');
   });
 });

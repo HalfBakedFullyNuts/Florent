@@ -300,3 +300,46 @@ describe('Determinism: summation order independence', () => {
     expect(outputsA.metal).toBe(outputsB.metal);
   });
 });
+
+describe('Abundance booster structures (+50% abundance)', () => {
+  it('adds completed booster abundance bonus to abundance-scaled production', () => {
+    const state = cloneState(minimalState);
+    state.abundance.metal = 1.0;
+    state.completedCounts = {
+      metal_mine: 1,
+      metal_refinery: 1,
+    };
+    setDefsCatalog({
+      metal_mine: {
+        id: 'metal_mine',
+        name: 'Metal Mine',
+        type: 'structure',
+        lane: 'building',
+        durationTurns: 4,
+        tier: 1,
+        costsPerUnit: { metal: 0, mineral: 0, food: 0, energy: 0, research_points: 0, workers: 0, space: 0, space_orbital: 0 },
+        effectsOnComplete: { production_metal: 300 },
+        isAbundanceScaled: true,
+        upkeepPerUnit: { metal: 0, mineral: 0, food: 0, energy: 10, research_points: 0 },
+        prerequisites: [],
+      },
+      metal_refinery: {
+        id: 'metal_refinery',
+        name: 'Metal Refinery',
+        type: 'structure',
+        lane: 'building',
+        durationTurns: 24,
+        tier: 2,
+        costsPerUnit: { metal: 0, mineral: 0, food: 0, energy: 0, research_points: 0, workers: 0, space: 0, space_orbital: 0 },
+        effectsOnComplete: { abundance_metal: 0.5 },
+        isAbundanceScaled: false,
+        upkeepPerUnit: { metal: 0, mineral: 0, food: 0, energy: 40, research_points: 0 },
+        prerequisites: [],
+      },
+    });
+
+    const outputs = computeNetOutputsPerTurn(state);
+    expect(outputs.metal).toBe(450); // 300 * (1.0 + 0.5)
+    expect(outputs.energy).toBe(-50); // upkeep not abundance-scaled
+  });
+});

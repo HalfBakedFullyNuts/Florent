@@ -36,6 +36,15 @@ describe('transport ship constants', () => {
       soldiers: 160_000,
       scientists: 160_000,
     });
+    expect(TRANSPORT_SHIP_CAPACITIES.command_carrier).toEqual({
+      metal: 960_000,
+      mineral: 640_000,
+      food: 320_000,
+      energy: 320_000,
+      workers: 320_000,
+      soldiers: 320_000,
+      scientists: 320_000,
+    });
   });
 
   it('scales capacities linearly by ship count', () => {
@@ -55,6 +64,7 @@ describe('transport ship constants', () => {
     expect(isTransportShipId('freighter')).toBe(true);
     expect(isTransportShipId('merchant')).toBe(true);
     expect(isTransportShipId('trader')).toBe(true);
+    expect(isTransportShipId('command_carrier')).toBe(true);
     expect(isTransportShipId('outpost_ship')).toBe(false);
 
     const cargo = normalizeTransportCargo({ metal: 500.9, workers: -20, food: 100 });

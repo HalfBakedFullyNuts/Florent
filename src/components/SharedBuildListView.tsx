@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { ArrowLeft, Building2, FlaskConical, Pencil, Rocket, Users, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Building2, FlaskConical, Package, Pencil, Rocket, Users, type LucideIcon } from "lucide-react";
 import type { ExtendedPlanetState } from "../lib/game/gameState";
+import type { OverviewCargoAction } from "../lib/game/buildListOverview";
 import {
   getPlanetSummary,
   type LaneEntry,
@@ -29,6 +30,7 @@ interface SharedBuildListViewProps {
   currentPlanetId: string;
   currentTurn: number;
   lanes: Record<LaneId, LaneView | null>;
+  cargoTransfers?: OverviewCargoAction[];
   multiPlanetData?: MultiPlanetExportData;
   defs: Record<string, any>;
   onPlanetSelect: (planetId: string) => void;
@@ -74,6 +76,7 @@ export function SharedBuildListView({
   currentPlanetId,
   currentTurn,
   lanes,
+  cargoTransfers = [],
   multiPlanetData,
   defs,
   onPlanetSelect,
@@ -81,10 +84,11 @@ export function SharedBuildListView({
   onEdit,
 }: SharedBuildListViewProps) {
   const planetList = Array.from(planets.values());
-  const totalItems = ALL_LANES.reduce(
-    (sum, laneId) => sum + (lanes[laneId]?.entries.length ?? 0),
-    0,
-  );
+  const totalItems =
+    ALL_LANES.reduce(
+      (sum, laneId) => sum + (lanes[laneId]?.entries.length ?? 0),
+      0,
+    ) + cargoTransfers.length;
   const summary = React.useMemo(
     () => buildSharedBuildListSummary({ name, planets, lanes, multiPlanetData }),
     [name, planets, lanes, multiPlanetData],
@@ -223,7 +227,7 @@ export function SharedBuildListView({
           <div
             aria-label="Shared build lanes"
             data-testid="shared-lane-board"
-            className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-4"
+            className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-5"
           >
             {ALL_LANES.map((laneId) => (
               <SharedLaneCard
@@ -234,6 +238,10 @@ export function SharedBuildListView({
                 defs={defs}
               />
             ))}
+            <SharedCargoCard
+              transfers={cargoTransfers}
+              currentTurn={currentTurn}
+            />
           </div>
         )}
       </div>
@@ -468,6 +476,65 @@ function SharedLaneRow({ row }: { row: SharedViewRow }) {
         </div>
       )}
     </div>
+  );
+}
+
+function SharedCargoCard({
+  transfers,
+  currentTurn,
+}: {
+  transfers: OverviewCargoAction[];
+  currentTurn: number;
+}) {
+  return (
+    <section
+      aria-label="Cargo shared lane"
+      className="panel flex min-w-0 flex-col overflow-hidden"
+    >
+      <div className="panel-head">
+        <Package className="h-4 w-4 shrink-0 text-ink-3" aria-hidden="true" />
+        <h3 className="panel-title truncate">Cargo</h3>
+        <span className="chip ml-auto">
+          {transfers.length} item{transfers.length === 1 ? "" : "s"}
+        </span>
+      </div>
+
+      {transfers.length === 0 ? (
+        <div className="px-3 py-4 text-center text-sm text-ink-2">
+          No cargo actions scheduled.
+        </div>
+      ) : (
+        <div className="scroll-nebula min-h-0 divide-y divide-filament/60 xl:max-h-[62vh] xl:overflow-y-auto">
+          {transfers.map((tr) => {
+            const status: SharedViewRow["status"] =
+              tr.arrivalTurn <= currentTurn
+                ? "completed"
+                : tr.departureTurn <= currentTurn
+                  ? "active"
+                  : "pending";
+            const arrow = tr.direction === "out" ? "→" : "←";
+            return (
+              <div
+                key={tr.id}
+                className={`border-l-2 px-3 py-2 text-[13px] ${rowClass(status)}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`truncate font-semibold ${status === "completed" ? "text-ink-2" : "text-ink"}`}>
+                    {arrow} {tr.peerName}
+                  </span>
+                  <span className="shrink-0 text-xs text-ink-3">
+                    T{tr.departureTurn}→T{tr.arrivalTurn}
+                  </span>
+                </div>
+                <div className="mt-0.5 truncate text-xs text-ink-2">
+                  {tr.shipCount}× {tr.shipName} · {tr.cargoSummary || "Empty"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 

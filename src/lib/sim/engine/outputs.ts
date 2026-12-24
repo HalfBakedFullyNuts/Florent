@@ -2,9 +2,38 @@
  * Resource output calculations with abundance scaling
  */
 
-import type { PlanetState, NetOutputs } from './types';
+import type { PlanetState, NetOutputs, ResourceId } from './types';
 import { getDefs } from './defsRegistry';
 import { RESOURCE_TYPES, FOOD_PER_WORKER } from '../rules/constants';
+
+const ABUNDANCE_RESOURCES: ReadonlyArray<'metal' | 'mineral' | 'food' | 'energy'> = [
+  'metal',
+  'mineral',
+  'food',
+  'energy',
+];
+
+/**
+ * Compute effective planet abundance including completed booster structures
+ * (Metal Refinery, Mineral Processor, Food Purifier, Energy Booster).
+ */
+export function getEffectiveAbundance(state: PlanetState): Record<ResourceId, number> {
+  const effective: Record<ResourceId, number> = { ...state.abundance };
+  const defs = getDefs();
+  for (const itemId of Object.keys(state.completedCounts).sort()) {
+    const count = state.completedCounts[itemId];
+    if (!count) continue;
+    const effects = defs[itemId]?.effectsOnComplete;
+    if (!effects) continue;
+    for (const res of ABUNDANCE_RESOURCES) {
+      const bonus = effects[`abundance_${res}`];
+      if (bonus) {
+        effective[res] = (effective[res] ?? 0) + bonus * count;
+      }
+    }
+  }
+  return effective;
+}
 
 /**
  * Compute per-turn production minus structure upkeep for all completed items.
@@ -19,6 +48,8 @@ export function computeProductionPerTurn(state: PlanetState): NetOutputs {
     energy: 0,
     research_points: 0,
   };
+
+  const effectiveAbundance = getEffectiveAbundance(state);
 
   // Iterate through all completed items in CANONICAL (sorted) order.
   // Iteration order must not depend on key insertion history (demolish deletes
@@ -42,7 +73,7 @@ export function computeProductionPerTurn(state: PlanetState): NetOutputs {
 
         if (production > 0) {
           const scaledProduction = def.isAbundanceScaled
-            ? production * state.abundance[resourceId]
+            ? production * effectiveAbundance[resourceId]
             : production;
           netOutputs[resourceId] += scaledProduction * count;
         }
@@ -99,6 +130,7 @@ export function calculatePopulationFoodUpkeep(state: PlanetState): number {
  */
 export function computeProjectedNetOutputsPerTurn(state: PlanetState): NetOutputs {
   const projected = { ...computeNetOutputsPerTurn(state) };
+  const effectiveAbundance = getEffectiveAbundance(state);
 
   // Future production from queued buildings
   const buildingLane = state.lanes.building;
@@ -115,7 +147,7 @@ export function computeProjectedNetOutputsPerTurn(state: PlanetState): NetOutput
       const production = (effects[productionKey] || 0) as number;
       if (production > 0) {
         const scaledProduction = def.isAbundanceScaled
-          ? production * state.abundance[resourceId]
+          ? production * effectiveAbundance[resourceId]
           : production;
         projected[resourceId] += scaledProduction * item.quantity;
       }

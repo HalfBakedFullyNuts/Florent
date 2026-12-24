@@ -1,18 +1,19 @@
 "use client";
 
 import React from 'react';
-import { Building2, FlaskConical, Rocket, Users, type LucideProps } from 'lucide-react';
-import type { LaneId } from '../../lib/sim/engine/types';
+import { Building2, FlaskConical, Package, Rocket, Users, type LucideProps } from 'lucide-react';
+import type { WorkbenchTab } from '../../lib/constants/lanes';
 
-const LANE_ICONS: Record<LaneId, React.ComponentType<LucideProps>> = {
+const LANE_ICONS: Record<WorkbenchTab, React.ComponentType<LucideProps>> = {
   building: Building2,
   ship: Rocket,
   colonist: Users,
   research: FlaskConical,
+  cargo: Package,
 };
 
 interface LaneIconProps {
-  laneId: LaneId;
+  laneId: WorkbenchTab;
   size?: number;
   className?: string;
 }

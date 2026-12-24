@@ -144,9 +144,57 @@ describe('Data Adapter', () => {
         expect(battleship.durationTurns).toBe(26);
 
         // Large costs
-        expect(battleship.costsPerUnit.metal).toBe(30000);
+        expect(battleship.costsPerUnit.metal).toBe(300000);
         expect(battleship.costsPerUnit.mineral).toBe(600000);
         expect(battleship.costsPerUnit.workers).toBe(300000);
+      });
+
+      it('matches official config updates for ships, buildings, boosters, orbital ring, and super capital ship research', () => {
+        expect(defs.invasion_ship.costsPerUnit).toMatchObject({
+          metal: 30000,
+          mineral: 20000,
+          workers: 50000,
+        });
+        expect(defs.command_carrier.unique).toBe(true);
+        expect(defs.command_carrier.prerequisites).toEqual(
+          expect.arrayContaining(['shipyard', 'space_dock', 'heavy_weapons_factory', 'super_capital_ship_research']),
+        );
+        expect(defs.super_capital_ship_research.durationTurns).toBe(28);
+        expect(defs.super_capital_ship_research.costsPerUnit.research_points).toBe(6000000);
+        expect(defs.super_capital_ship_research.prerequisites).toEqual(['battleship_research']);
+
+        expect(defs.colony.costsPerUnit.workers).toBe(40000);
+        expect(defs.light_weapons_factory.costsPerUnit.workers).toBe(50000);
+        expect(defs.army_barracks.unique).toBe(true);
+        expect(defs.army_barracks.effectsOnComplete.housing_soldier_cap).toBe(250000);
+        expect(defs.energy_booster.upkeepPerUnit.energy).toBe(0);
+        expect(defs.energy_booster.effectsOnComplete.abundance_energy).toBe(0.5);
+        expect(defs.metal_refinery.effectsOnComplete.abundance_metal).toBe(0.5);
+        expect(defs.hyperspace_beacon.durationTurns).toBe(24);
+        expect(defs.hyperspace_beacon.prerequisites).toEqual(
+          expect.arrayContaining(['outpost', 'launch_site', 'hyperspace_beacon_research']),
+        );
+        expect(defs.hyperspace_beacon.prerequisites).not.toContain('colony');
+        expect(defs.jump_gate.durationTurns).toBe(48);
+        expect(defs.hydroponics_lab.prerequisites).not.toContain('colony');
+        expect(defs.solar_array.prerequisites).not.toContain('colony');
+        expect(defs.land_reclamation.prerequisites).toEqual(['outpost', 'colony']);
+        expect(defs.orbital_clearing.prerequisites).toEqual(['outpost', 'colony']);
+        expect(defs.orbital_ring).toMatchObject({
+          name: 'Orbital Ring',
+          durationTurns: 48,
+          unique: true,
+        });
+        expect(defs.orbital_ring.costsPerUnit).toMatchObject({
+          metal: 480000,
+          mineral: 320000,
+          workers: 250000,
+          space_orbital: 6,
+        });
+        expect(defs.orbital_ring.effectsOnComplete).toMatchObject({
+          housing_worker_cap: 1500000,
+          housing_soldier_cap: 1000000,
+        });
       });
     });
 

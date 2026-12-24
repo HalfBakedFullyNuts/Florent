@@ -253,6 +253,7 @@ describe('global research', () => {
 
   test('queue length starts at 4 and rises when QL research completes', () => {
     let gameState = createInitialGameState();
+    gameState.globalResearch.completed = ['planet_management'];
     gameState.globalResearch.stock = 10000;
     gameState = queueGlobalResearch(gameState, 'ql_5');
 
