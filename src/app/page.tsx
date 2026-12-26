@@ -87,7 +87,7 @@ import {
 } from "../lib/game/globalResearch";
 
 // UI Components
-import { HorizontalTimeline } from "../components/HorizontalTimeline";
+import { HorizontalTimeline, type CargoTimelineEvent } from "../components/HorizontalTimeline";
 import { PlanetDashboard, type PlanetTransferDisplay } from "../components/PlanetDashboard";
 import { TabbedLaneDisplay } from "../components/QueueDisplay/TabbedLaneDisplay";
 import { TabbedItemGrid } from "../components/LaneBoard/TabbedItemGrid";
@@ -1156,6 +1156,22 @@ export default function Home() {
       countNonCompleted(enrichedLanes.research)
     );
   }, [enrichedLanes]);
+
+  const cargoTimelineEvents = useMemo<CargoTimelineEvent[]>(
+    () =>
+      currentPlanetTransfers.map((tr) => ({
+        id: tr.id,
+        kind: tr.direction === "out" ? "load" : "unload",
+        turn: tr.direction === "out" ? tr.departureTurn : tr.arrivalTurn,
+        departureTurn: tr.departureTurn,
+        arrivalTurn: tr.arrivalTurn,
+        peerName: tr.peerName,
+        shipLabel: `${tr.shipCount}× ${tr.shipName}`,
+        cargoSummary: tr.cargoSummary,
+        warning: tr.warning,
+      })),
+    [currentPlanetTransfers],
+  );
 
   // Turn deck spectrum: the inclusive turn span of every non-wait queue entry, per lane.
   const laneSpans = useMemo(() => {
@@ -2861,6 +2877,7 @@ export default function Home() {
                 firstEmptyTurns={firstEmptyTurns}
                 currentBuilds={currentBuilds}
                 laneSpans={laneSpans}
+                cargoEvents={cargoTimelineEvents}
                 isAutoJumpEnabled={isAutoJumpEnabled}
                 onAutoJumpToggle={setIsAutoJumpEnabled}
                 problemMarkers={problemMarkers}

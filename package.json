@@ -1,6 +1,6 @@
 {
   "name": "infinite-conflict-planner",
-  "version": "0.2.110",
+  "version": "0.2.111",
   "private": true,
   "engines": {
     "node": "^24.22.1 || >=26.12.1"

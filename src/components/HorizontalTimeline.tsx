@@ -3,7 +3,11 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { LaneId } from '../lib/sim/engine/types';
-import { ALL_LANES, LANE_CONFIG } from '../lib/constants/lanes';
+import {
+  WORKBENCH_TABS,
+  WORKBENCH_TAB_CONFIG,
+  type WorkbenchTab,
+} from '../lib/constants/lanes';
 import { LaneIcon } from './ui/LaneIcon';
 
 export interface FirstEmptyTurns {
@@ -17,6 +21,19 @@ export interface LaneSpan {
   start: number;
   end: number;
   label?: string;
+}
+
+/** Scheduled cargo load (departure) or unload (arrival) event for the viewed planet. */
+export interface CargoTimelineEvent {
+  id: string;
+  kind: 'load' | 'unload';
+  turn: number;
+  departureTurn: number;
+  arrivalTurn: number;
+  peerName: string;
+  shipLabel: string;
+  cargoSummary: string;
+  warning?: string;
 }
 
 interface SpectrumHover {
@@ -36,6 +53,8 @@ export interface HorizontalTimelineProps {
     research?: string | null;
   };
   laneSpans?: Partial<Record<LaneId, LaneSpan[]>>;
+  /** Scheduled cargo load/unload events for the viewed planet. */
+  cargoEvents?: CargoTimelineEvent[];
   isAutoJumpEnabled?: boolean;
   onAutoJumpToggle?: (v: boolean) => void;
   /** Plan problems to mark: a red band over their turns and a marker that jumps to the first turn. */
@@ -75,6 +94,7 @@ function HorizontalTimelineInner({
   firstEmptyTurns,
   currentBuilds,
   laneSpans,
+  cargoEvents,
   isAutoJumpEnabled,
   onAutoJumpToggle,
   problemMarkers,
@@ -147,6 +167,7 @@ function HorizontalTimelineInner({
         totalTurns={totalTurns}
         onSlide={goTo}
         laneSpans={laneSpans}
+        cargoEvents={cargoEvents ?? []}
         currentBuilds={currentBuilds}
         firstEmptyTurns={firstEmptyTurns}
         problemMarkers={problemMarkers ?? []}
@@ -160,6 +181,7 @@ interface LaneSpectrumProps {
   totalTurns: number;
   onSlide: (turn: number) => void;
   laneSpans?: HorizontalTimelineProps['laneSpans'];
+  cargoEvents: CargoTimelineEvent[];
   currentBuilds?: HorizontalTimelineProps['currentBuilds'];
   firstEmptyTurns?: FirstEmptyTurns;
   problemMarkers: ProblemMarker[];
@@ -169,18 +191,41 @@ function markerTurns(marker: ProblemMarker): string {
   return marker.endTurn !== undefined && marker.endTurn !== marker.turn ? `T${marker.turn}–T${marker.endTurn}` : `T${marker.turn}`;
 }
 
-/** Three aligned columns: lane + item in progress | spectrum tracks | first free turn. */
-function LaneSpectrum({ localTurn, totalTurns, onSlide, laneSpans, currentBuilds, firstEmptyTurns, problemMarkers }: LaneSpectrumProps) {
+function describeCargoAtTurn(events: CargoTimelineEvent[], turn: number): string | null {
+  const loads = events.filter((e) => e.kind === 'load' && e.turn === turn);
+  const unloads = events.filter((e) => e.kind === 'unload' && e.turn === turn);
+  if (loads.length > 0 && unloads.length > 0) {
+    return `Load & Unload (${loads.length + unloads.length})`;
+  }
+  if (loads.length === 1) return `Load → ${loads[0].peerName}`;
+  if (loads.length > 1) return `Load ×${loads.length}`;
+  if (unloads.length === 1) return `Unload ← ${unloads[0].peerName}`;
+  if (unloads.length > 1) return `Unload ×${unloads.length}`;
+  const inTransit = events.filter((e) => e.departureTurn < turn && turn < e.arrivalTurn);
+  if (inTransit.length > 0) return inTransit.length === 1 ? 'In transit' : `In transit (${inTransit.length})`;
+  return null;
+}
+
+function getNextCargoTurn(events: CargoTimelineEvent[], localTurn: number): number | null {
+  if (events.length === 0) return null;
+  const turns = Array.from(new Set(events.map((e) => e.turn))).sort((a, b) => a - b);
+  return turns.find((t) => t > localTurn) ?? turns.find((t) => t >= localTurn) ?? turns[0] ?? null;
+}
+
+/** Three aligned columns: lane + item in progress | spectrum tracks | first free / next event turn. */
+function LaneSpectrum({ localTurn, totalTurns, onSlide, laneSpans, cargoEvents, currentBuilds, firstEmptyTurns, problemMarkers }: LaneSpectrumProps) {
   const ticks = Array.from(new Set([1, 50, 100, 150, 200, totalTurns].filter((t) => t <= totalTurns))).sort((a, b) => a - b);
   const [hover, setHover] = useState<SpectrumHover | null>(null);
   const hoveredTurn = hover?.turn ?? null;
+  const cargoStatus = describeCargoAtTurn(cargoEvents, localTurn);
+  const nextCargoTurn = getNextCargoTurn(cargoEvents, localTurn);
 
   // The range input covers all tracks, so the pointer position decides which lane and turn are hovered.
   const handleHover = (e: React.MouseEvent<HTMLInputElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const fraction = (e.clientX - rect.left - THUMB_PX / 2) / (rect.width - THUMB_PX);
     const turn = Math.min(totalTurns, Math.max(1, Math.round(fraction * (totalTurns - 1) + 1)));
-    const laneIndex = Math.min(ALL_LANES.length - 1, Math.max(0, Math.floor((e.clientY - rect.top) / ROW_HEIGHT)));
+    const laneIndex = Math.min(WORKBENCH_TABS.length - 1, Math.max(0, Math.floor((e.clientY - rect.top) / ROW_HEIGHT)));
     setHover((prev) => (prev?.turn === turn && prev.laneIndex === laneIndex ? prev : { turn, laneIndex }));
   };
 
@@ -218,12 +263,17 @@ function LaneSpectrum({ localTurn, totalTurns, onSlide, laneSpans, currentBuilds
       <div className="eyebrow h-[18px] text-right">Free</div>
 
       <ul className="flex min-w-0 flex-col">
-        {ALL_LANES.map((laneId) => (
-          <LaneLabel key={laneId} laneId={laneId} current={currentBuilds?.[laneId] ?? null} isHovered={hover?.laneIndex === ALL_LANES.indexOf(laneId)} />
+        {WORKBENCH_TABS.map((tabId, index) => (
+          <LaneLabel
+            key={tabId}
+            laneId={tabId}
+            current={tabId === 'cargo' ? cargoStatus : (currentBuilds?.[tabId] ?? null)}
+            isHovered={hover?.laneIndex === index}
+          />
         ))}
       </ul>
 
-      <div className="relative" style={{ height: ROW_HEIGHT * ALL_LANES.length }}>
+      <div className="relative" style={{ height: ROW_HEIGHT * WORKBENCH_TABS.length }}>
         {ticks.map((turn) => (
           <span key={turn} aria-hidden="true" className="absolute inset-y-0 w-px bg-filament/70" style={{ left: turnPosition(turn, totalTurns) }} />
         ))}
@@ -238,21 +288,32 @@ function LaneSpectrum({ localTurn, totalTurns, onSlide, laneSpans, currentBuilds
         {hover && (
           <span aria-hidden="true" className="absolute inset-x-0 rounded-[4px] bg-oiii/10" style={{ top: hover.laneIndex * ROW_HEIGHT, height: ROW_HEIGHT }} />
         )}
-        {ALL_LANES.map((laneId, index) => (
-          <LaneTrack
-            key={laneId}
-            index={index}
-            spans={laneSpans?.[laneId] ?? []}
-            localTurn={localTurn}
-            totalTurns={totalTurns}
-            hoveredTurn={hover?.laneIndex === index ? hover.turn : null}
-          />
-        ))}
+        {WORKBENCH_TABS.map((tabId, index) =>
+          tabId === 'cargo' ? (
+            <CargoTrack
+              key="cargo"
+              index={index}
+              events={cargoEvents}
+              localTurn={localTurn}
+              totalTurns={totalTurns}
+              hoveredTurn={hover?.laneIndex === index ? hover.turn : null}
+            />
+          ) : (
+            <LaneTrack
+              key={tabId}
+              index={index}
+              spans={laneSpans?.[tabId] ?? []}
+              localTurn={localTurn}
+              totalTurns={totalTurns}
+              hoveredTurn={hover?.laneIndex === index ? hover.turn : null}
+            />
+          ),
+        )}
         {hover && (
           <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 w-px -translate-x-1/2 bg-oiii/80" style={{ left: turnPosition(hover.turn, totalTurns) }} />
         )}
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-halpha shadow-[0_0_8px_rgba(242,80,140,0.7)]" style={{ left: turnPosition(localTurn, totalTurns) }} />
-        {hover && <SpectrumHoverCard hover={hover} laneSpans={laneSpans} totalTurns={totalTurns} />}
+        {hover && <SpectrumHoverCard hover={hover} laneSpans={laneSpans} cargoEvents={cargoEvents} totalTurns={totalTurns} />}
         <input
           type="range"
           min={1}
@@ -269,43 +330,111 @@ function LaneSpectrum({ localTurn, totalTurns, onSlide, laneSpans, currentBuilds
       </div>
 
       <div className="flex flex-col">
-        {ALL_LANES.map((laneId) => (
-          <FreeTurnCell key={laneId} laneId={laneId} turn={laneId === 'research' ? null : firstEmptyTurns?.[laneId] ?? null} localTurn={localTurn} onJump={onSlide} />
+        {WORKBENCH_TABS.map((tabId) => (
+          <FreeTurnCell
+            key={tabId}
+            laneId={tabId}
+            turn={
+              tabId === 'cargo'
+                ? nextCargoTurn
+                : tabId === 'research'
+                  ? null
+                  : (firstEmptyTurns?.[tabId] ?? null)
+            }
+            localTurn={localTurn}
+            onJump={onSlide}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-/** Names what the hovered lane is doing at the hovered turn, e.g. "Metal Mine · T21–T24". */
-function SpectrumHoverCard({ hover, laneSpans, totalTurns }: { hover: SpectrumHover; laneSpans?: HorizontalTimelineProps['laneSpans']; totalTurns: number }) {
-  const laneId = ALL_LANES[hover.laneIndex];
-  const span = (laneSpans?.[laneId] ?? []).find((s) => s.start <= hover.turn && hover.turn <= s.end);
+/** Names what the hovered lane is doing at the hovered turn, e.g. "Metal Mine · T21–T24" or "Load → P2 · T5". */
+function SpectrumHoverCard({
+  hover,
+  laneSpans,
+  cargoEvents,
+  totalTurns,
+}: {
+  hover: SpectrumHover;
+  laneSpans?: HorizontalTimelineProps['laneSpans'];
+  cargoEvents: CargoTimelineEvent[];
+  totalTurns: number;
+}) {
+  const tabId = WORKBENCH_TABS[hover.laneIndex];
   const above = hover.laneIndex >= 2;
+  const cardStyle = {
+    left: turnPosition(hover.turn, totalTurns),
+    top: above ? hover.laneIndex * ROW_HEIGHT - 34 : (hover.laneIndex + 1) * ROW_HEIGHT + 4,
+  };
+
+  if (tabId === 'cargo') {
+    const atTurn = cargoEvents.filter((e) => e.turn === hover.turn);
+    const inTransit = cargoEvents.filter((e) => e.departureTurn < hover.turn && hover.turn < e.arrivalTurn);
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-ctl border border-oiii/60 bg-veil-hi px-2.5 py-1.5 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
+        style={cardStyle}
+      >
+        <LaneIcon laneId="cargo" size={14} className="text-oiii" />
+        {atTurn.length > 0 ? (
+          <span className="flex items-center gap-2">
+            {atTurn.slice(0, 2).map((ev) => (
+              <span key={`${ev.id}:${ev.kind}`} className="inline-flex items-center gap-1">
+                <span className={ev.kind === 'load' ? 'font-bold text-res-energy' : 'font-bold text-oiii'}>
+                  {ev.kind === 'load' ? 'Load' : 'Unload'}
+                </span>
+                <span className="font-semibold text-ink">
+                  {ev.kind === 'load' ? `→ ${ev.peerName}` : `← ${ev.peerName}`}
+                </span>
+                <span className="text-ink-2">
+                  · {ev.shipLabel} ({ev.cargoSummary})
+                </span>
+              </span>
+            ))}
+            {atTurn.length > 2 && <span className="text-ink-3">+{atTurn.length - 2} more</span>}
+            <span className="font-semibold text-ink-2">T{hover.turn}</span>
+          </span>
+        ) : inTransit.length > 0 ? (
+          <>
+            <span className="font-semibold text-ink">
+              In transit {inTransit[0].kind === 'load' ? `→ ${inTransit[0].peerName}` : `← ${inTransit[0].peerName}`}
+            </span>
+            <span className="font-semibold text-ink-2">
+              T{inTransit[0].departureTurn}–T{inTransit[0].arrivalTurn}
+            </span>
+          </>
+        ) : (
+          <span className="font-semibold text-ink-2">Cargo idle · T{hover.turn}</span>
+        )}
+      </div>
+    );
+  }
+
+  const span = (laneSpans?.[tabId] ?? []).find((s) => s.start <= hover.turn && hover.turn <= s.end);
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none absolute z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-ctl border border-oiii/60 bg-veil-hi px-2.5 py-1.5 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
-      style={{
-        left: turnPosition(hover.turn, totalTurns),
-        top: above ? hover.laneIndex * ROW_HEIGHT - 34 : (hover.laneIndex + 1) * ROW_HEIGHT + 4,
-      }}
+      style={cardStyle}
     >
-      <LaneIcon laneId={laneId} size={14} className="text-oiii" />
+      <LaneIcon laneId={tabId} size={14} className="text-oiii" />
       {span ? (
         <>
-          <span className="font-semibold text-ink">{span.label ?? LANE_CONFIG[laneId].title}</span>
+          <span className="font-semibold text-ink">{span.label ?? WORKBENCH_TAB_CONFIG[tabId].title}</span>
           <span className="font-semibold text-ink-2">T{span.start}–T{span.end}</span>
         </>
       ) : (
-        <span className="font-semibold text-ink-2">{LANE_CONFIG[laneId].title} idle · T{hover.turn}</span>
+        <span className="font-semibold text-ink-2">{WORKBENCH_TAB_CONFIG[tabId].title} idle · T{hover.turn}</span>
       )}
     </div>
   );
 }
 
-function LaneLabel({ laneId, current, isHovered }: { laneId: LaneId; current: string | null; isHovered: boolean }) {
-  const title = LANE_CONFIG[laneId].title;
+function LaneLabel({ laneId, current, isHovered }: { laneId: WorkbenchTab; current: string | null; isHovered: boolean }) {
+  const title = WORKBENCH_TAB_CONFIG[laneId].title;
   const iconTone = isHovered ? 'text-oiii' : current ? 'text-ink-2' : 'text-ink-3';
   return (
     <li
@@ -317,6 +446,71 @@ function LaneLabel({ laneId, current, isHovered }: { laneId: LaneId; current: st
       <span className="sr-only">{title}:</span>
       <span className={`truncate ${current ? 'text-ink' : 'text-ink-3'}`}>{current ?? 'Idle'}</span>
     </li>
+  );
+}
+
+interface CargoTrackProps {
+  index: number;
+  events: CargoTimelineEvent[];
+  localTurn: number;
+  totalTurns: number;
+  hoveredTurn: number | null;
+}
+
+/** Draws subtle transit bars plus distinct Load (blue) and Unload (teal) markers on the Cargo track. */
+function CargoTrack({ index, events, localTurn, totalTurns, hoveredTurn }: CargoTrackProps) {
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute inset-x-0 h-2 rounded-[2px] bg-filament/35"
+      style={{ top: index * ROW_HEIGHT + (ROW_HEIGHT - 8) / 2 }}
+    >
+      {/* Transit bars */}
+      {events
+        .filter((ev) => ev.departureTurn <= totalTurns)
+        .map((ev) => {
+          const start = ev.departureTurn;
+          const end = Math.min(ev.arrivalTurn, totalTurns);
+          const isCurrent = start <= localTurn && localTurn <= end;
+          const isHovered = hoveredTurn !== null && start <= hoveredTurn && hoveredTurn <= end;
+          const tone = isHovered
+            ? 'bg-oiii/55'
+            : isCurrent
+              ? 'bg-halpha/45'
+              : ev.kind === 'load'
+                ? 'bg-res-energy/30'
+                : 'bg-oiii/30';
+          return (
+            <span
+              key={`transit:${ev.id}:${ev.kind}`}
+              className={`absolute inset-y-0 rounded-[2px] ${tone}`}
+              style={{ left: turnPosition(start, totalTurns), width: spanWidth({ start, end }, totalTurns) }}
+            />
+          );
+        })}
+
+      {/* Distinct Load (departure) and Unload (arrival) turn markers */}
+      {events
+        .filter((ev) => ev.turn >= 1 && ev.turn <= totalTurns)
+        .map((ev) => {
+          const isActive = ev.turn === localTurn || ev.turn === hoveredTurn;
+          const markerTone = ev.warning
+            ? 'bg-danger'
+            : ev.kind === 'load'
+              ? 'bg-res-energy'
+              : 'bg-oiii';
+          return (
+            <span
+              key={`mark:${ev.id}:${ev.kind}`}
+              data-cargo-marker={ev.kind}
+              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[2px] ${markerTone} ${
+                isActive ? 'h-3.5 w-2 ring-1 ring-ink' : 'h-3 w-1.5'
+              }`}
+              style={{ left: turnPosition(ev.turn, totalTurns) }}
+            />
+          );
+        })}
+    </div>
   );
 }
 
@@ -350,18 +544,26 @@ function LaneTrack({ index, spans, localTurn, totalTurns, hoveredTurn }: LaneTra
   );
 }
 
-function FreeTurnCell({ laneId, turn, localTurn, onJump }: { laneId: LaneId; turn: number | null; localTurn: number; onJump: (t: number) => void }) {
+function FreeTurnCell({ laneId, turn, localTurn, onJump }: { laneId: WorkbenchTab; turn: number | null; localTurn: number; onJump: (t: number) => void }) {
   if (turn === null) {
     return <span className="flex items-center justify-end text-[13px] text-ink-3" style={{ height: ROW_HEIGHT }} aria-hidden="true">—</span>;
   }
   const isHere = turn === localTurn;
+  const title =
+    laneId === 'cargo'
+      ? `Jump to next cargo load/unload turn (T${turn})`
+      : `First turn where the ${WORKBENCH_TAB_CONFIG[laneId].title} lane is empty (T${turn})`;
+  const ariaLabel =
+    laneId === 'cargo'
+      ? `Jump to next cargo event turn, T${turn}`
+      : `Jump to first free ${WORKBENCH_TAB_CONFIG[laneId].title} turn, T${turn}`;
   return (
     <button
       type="button"
       onClick={() => onJump(turn)}
       aria-pressed={isHere}
-      title={`First turn where the ${LANE_CONFIG[laneId].title} lane is empty (T${turn})`}
-      aria-label={`Jump to first free ${LANE_CONFIG[laneId].title} turn, T${turn}`}
+      title={title}
+      aria-label={ariaLabel}
       className={`flex items-center justify-end rounded-[4px] px-1 text-[13px] font-semibold transition-colors hover:bg-veil ${isHere ? 'text-oiii' : 'text-ink-2 hover:text-ink'}`}
       style={{ height: ROW_HEIGHT }}
     >
