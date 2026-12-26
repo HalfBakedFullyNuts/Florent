@@ -8,6 +8,20 @@ import { DEMOLISH_PREFIX } from '../../lib/game/demolish';
 import { formatTickTime, formatTickTimeFull } from '../../lib/utils/tickTime';
 import { LANE_CONFIG } from '../../lib/constants/lanes';
 import type { LaneId } from '../../lib/sim/engine/types';
+import { formatThousands } from '@/components/ui/resources';
+
+function formatBatchCostTooltip(def: any, quantity: number): string | undefined {
+  const costs = def?.costsPerUnit;
+  if (!costs || quantity <= 0) return undefined;
+  const parts: string[] = [];
+  if (costs.metal > 0) parts.push(`${formatThousands(costs.metal * quantity)} M`);
+  if (costs.mineral > 0) parts.push(`${formatThousands(costs.mineral * quantity)} Mn`);
+  if (costs.food > 0) parts.push(`${formatThousands(costs.food * quantity)} F`);
+  if (costs.energy > 0) parts.push(`${formatThousands(costs.energy * quantity)} E`);
+  if (costs.workers > 0) parts.push(`${formatThousands(costs.workers * quantity)} W`);
+  if (parts.length === 0) return undefined;
+  return `Batch cost (×${formatThousands(quantity)}): ${parts.join(' · ')}`;
+}
 
 export interface QueueLaneEntryProps {
   entry: LaneEntry;
@@ -65,12 +79,12 @@ export const QueueLaneEntry = React.memo(function QueueLaneEntry({
 
         <div className="text-ink-2 [grid-area:qty]">
           {showQuantityInput && !disabled && !entry.isWait && !isAutoWait ? (
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-0.5" title={formatBatchCostTooltip(def, entry.quantity)}>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); if (onQuantityChange && entry.quantity > 1) onQuantityChange(entry.quantity - 1); }}
                 disabled={entry.quantity <= 1}
-                title="Decrease quantity"
+                title={entry.quantity > 1 ? formatBatchCostTooltip(def, entry.quantity - 1) ?? 'Decrease quantity' : 'Decrease quantity'}
                 aria-label={`Decrease ${entry.itemName} quantity`}
                 className="btn btn-ghost btn-sm btn-icon h-6! w-6!"
               >
@@ -81,7 +95,11 @@ export const QueueLaneEntry = React.memo(function QueueLaneEntry({
                 type="button"
                 onClick={(e) => { e.stopPropagation(); if (onQuantityChange) onQuantityChange(entry.quantity + 1); }}
                 disabled={maxQuantity !== undefined && entry.quantity >= maxQuantity}
-                title={maxQuantity !== undefined && entry.quantity >= maxQuantity ? `Maximum: ${maxQuantity}` : 'Increase quantity'}
+                title={
+                  maxQuantity !== undefined && entry.quantity >= maxQuantity
+                    ? `Maximum: ${maxQuantity}`
+                    : formatBatchCostTooltip(def, entry.quantity + 1) ?? 'Increase quantity'
+                }
                 aria-label={`Increase ${entry.itemName} quantity`}
                 className="btn btn-ghost btn-sm btn-icon h-6! w-6!"
               >

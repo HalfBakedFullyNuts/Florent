@@ -334,8 +334,23 @@ interface ItemRowProps {
   onQueueItem: TabbedItemGridProps['onQueueItem'];
 }
 
+function formatCellAmount(amount: number): string {
+  if (amount >= 1_000_000) {
+    const millions = amount / 1_000_000;
+    const rounded = Math.round(millions * 10) / 10;
+    const text = Number.isInteger(rounded)
+      ? String(rounded)
+      : rounded.toFixed(1).replace('.', ',');
+    return `${text}M`;
+  }
+  return formatThousands(amount);
+}
+
 /** One catalog row: a subgrid of the catalog on desktop (aligned to the header), two lines on phones. */
 function ItemRow({ item, columns, isBatchable, queueCheck, queueable, onActivate, batch, showSteppers, controlsInline, canQueueItem, onQueueItem }: ItemRowProps) {
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocusedWithin, setIsFocusedWithin] = useState(false);
+
   const waitTurns = queueCheck.waitTurnsNeeded ?? 0;
   // hasWait covers: known wait (waitTurns > 0) OR resource soft-block (no production yet)
   const hasResourceBlocker = queueable && (queueCheck.blockers?.some((b: any) => b.type === 'RESOURCES') ?? false);
@@ -343,6 +358,10 @@ function ItemRow({ item, columns, isBatchable, queueCheck, queueable, onActivate
   const energyUpkeep = item.upkeepPerUnit?.energy || 0;
   const clickable = queueable && !isBatchable;
   const lockedReason = queueable ? undefined : batch.humanizeReason(queueCheck.reason, item.id);
+
+  const isRowActive = isBatchable && queueable && (isHovered || isFocusedWithin);
+  const parsedQty = Math.max(1, parseInt(batch.getQty(item.id), 10) || 1);
+  const costMultiplier = isRowActive ? parsedQty : 1;
 
   return (
     <div
@@ -352,6 +371,20 @@ function ItemRow({ item, columns, isBatchable, queueCheck, queueable, onActivate
         const qty = Number(batch.getQty(item.id)) || 1;
         e.dataTransfer.setData('application/x-florent-grid-item', JSON.stringify({ itemId: item.id, quantity: qty }));
         e.dataTransfer.effectAllowed = 'copy';
+      }}
+      onMouseEnter={() => {
+        if (isBatchable && queueable) setIsHovered(true);
+      }}
+      onMouseLeave={() => {
+        if (isHovered) setIsHovered(false);
+      }}
+      onFocus={() => {
+        if (isBatchable && queueable) setIsFocusedWithin(true);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFocusedWithin(false);
+        }
       }}
       onClick={() => clickable && onActivate(item.id)}
       title={lockedReason}
@@ -374,14 +407,22 @@ function ItemRow({ item, columns, isBatchable, queueCheck, queueable, onActivate
         ) : (
           <span className="min-w-0 truncate text-sm font-semibold text-ink">{item.name}</span>
         )}
+        {costMultiplier > 1 && (
+          <span
+            className="chip h-4 shrink-0 border-oiii/40 px-1.5 text-[11px] text-oiii"
+            title={`Showing total cost for ${formatThousands(costMultiplier)} ${item.name}`}
+          >
+            ×{formatThousands(costMultiplier)}
+          </span>
+        )}
         {hasWait && <WaitBadge waitTurns={waitTurns} />}
         <span className="ml-auto text-sm font-semibold text-ink-2 md:hidden">{item.durationTurns}T</span>
       </div>
 
-      <MobileCosts item={item} columns={columns} energyUpkeep={energyUpkeep} />
+      <MobileCosts item={item} columns={columns} energyUpkeep={energyUpkeep} multiplier={costMultiplier} />
 
       {columns.costs.map((col) => (
-        <CostCell key={col.key} item={item} column={col} />
+        <CostCell key={col.key} item={item} column={col} multiplier={costMultiplier} />
       ))}
       {columns.showUpkeep && (
         <span className="hidden text-right text-sm font-semibold text-res-energy md:block" title="Energy used per turn once built">
@@ -427,32 +468,46 @@ function WaitBadge({ waitTurns }: { waitTurns: number }) {
   );
 }
 
-function CostCell({ item, column }: { item: any; column: CostColumn }) {
-  const amount = costAmount(item, column.key);
+function CostCell({ item, column, multiplier = 1 }: { item: any; column: CostColumn; multiplier?: number }) {
+  const unitAmount = costAmount(item, column.key);
+  const amount = unitAmount * multiplier;
   const isOrbital = column.key === 'space' && (item.costsPerUnit?.space_orbital || 0) > 0;
   const meta = isOrbital ? RESOURCE_META.space_orbital : RESOURCE_META[column.key];
+  const isScaled = multiplier > 1 && unitAmount > 0;
+  const tooltip = amount > 0
+    ? isScaled
+      ? `${meta.label}: ${formatThousands(amount)} (${formatThousands(multiplier)} × ${formatThousands(unitAmount)})`
+      : meta.label
+    : undefined;
+
   return (
-    <span className={`hidden text-right text-sm font-semibold md:block ${amount > 0 ? meta.text : ''}`} title={amount > 0 ? meta.label : undefined}>
-      {amount > 0 ? `${formatThousands(amount)}${column.key === 'space' ? ` ${meta.short}` : ''}` : ''}
+    <span
+      className={`hidden whitespace-nowrap text-right text-sm font-semibold tabular-nums md:block ${amount > 0 ? meta.text : ''} ${
+        isScaled ? 'underline decoration-oiii/50 decoration-dotted underline-offset-4' : ''
+      }`}
+      title={tooltip}
+    >
+      {amount > 0 ? `${formatCellAmount(amount)}${column.key === 'space' ? ` ${meta.short}` : ''}` : ''}
     </span>
   );
 }
 
 /** Phone layout: costs as a labelled second line since the column header is hidden. */
-function MobileCosts({ item, columns, energyUpkeep }: { item: any; columns: ColumnsInfo; energyUpkeep: number }) {
+function MobileCosts({ item, columns, energyUpkeep, multiplier = 1 }: { item: any; columns: ColumnsInfo; energyUpkeep: number; multiplier?: number }) {
   const parts = columns.costs
     .map((col) => {
-      const amount = costAmount(item, col.key);
+      const unitAmount = costAmount(item, col.key);
+      const amount = unitAmount * multiplier;
       const isOrbital = col.key === 'space' && (item.costsPerUnit?.space_orbital || 0) > 0;
       return { col, amount, meta: isOrbital ? RESOURCE_META.space_orbital : RESOURCE_META[col.key] };
     })
     .filter((part) => part.amount > 0);
   if (parts.length === 0 && energyUpkeep === 0) return null;
   return (
-    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 pl-7 text-xs font-semibold md:hidden">
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 pl-7 text-xs font-semibold tabular-nums md:hidden">
       {parts.map(({ col, amount, meta }) => (
         <span key={col.key} className={meta.text}>
-          {formatThousands(amount)} <span className="text-ink-3">{meta.short}</span>
+          {formatCellAmount(amount)} <span className="text-ink-3">{meta.short}</span>
         </span>
       ))}
       {energyUpkeep > 0 && (
