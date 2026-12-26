@@ -185,6 +185,7 @@ export interface GameSnapshot {
 
 const STATE_HASH_PREFIX = 'state=';
 const COMPACT_SHARE_HASH_PREFIX = 'q=';
+const SHORT_LINK_HASH_PREFIX = 's=';
 
 interface V2ShareMetadata {
   n?: string;
@@ -1632,6 +1633,36 @@ export function buildCompactShareURL(encoded: string): string {
   const url = new URL('/', window.location.origin);
   url.hash = `${COMPACT_SHARE_HASH_PREFIX}${compactPayload}`;
   return url.toString();
+}
+
+export function buildShortShareURL(id: string): string {
+  if (typeof window === 'undefined') return `#${SHORT_LINK_HASH_PREFIX}${id}`;
+  const url = new URL('/', window.location.origin);
+  url.hash = `${SHORT_LINK_HASH_PREFIX}${id}`;
+  return url.toString();
+}
+
+export function saveShortLinkIdToURL(id: string): void {
+  if (typeof window === 'undefined') return;
+  const url = buildShortShareURL(id);
+  try {
+    window.history.replaceState(window.history.state, '', url);
+  } catch {
+    window.location.hash = `${SHORT_LINK_HASH_PREFIX}${id}`;
+  }
+}
+
+export function getShortLinkIdFromURL(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const shortQuery = params.get('s')?.trim();
+  if (shortQuery) return shortQuery;
+  const hash = window.location.hash;
+  if (hash && hash.startsWith(`#${SHORT_LINK_HASH_PREFIX}`)) {
+    const id = hash.substring(SHORT_LINK_HASH_PREFIX.length + 1).trim();
+    return id || null;
+  }
+  return null;
 }
 
 export function saveEncodedStateToURL(encoded: string): void {

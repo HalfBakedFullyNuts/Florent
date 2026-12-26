@@ -13,6 +13,7 @@ import {
   encodeGameState,
   getShareMetadataFromSnapshot,
 } from "../../lib/game/urlState";
+import * as shortLink from "../../lib/share/shortLink";
 import type { PlanetConfig } from "../../lib/game/gameState";
 
 const homeworldConfig: PlanetConfig = {
@@ -94,6 +95,7 @@ function decodeShareURL(url: string) {
 describe("share link flow", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    shortLink.resetShortLinkCaches();
     installLocalStorageMock();
     window.history.replaceState(null, "", "/");
     window.localStorage.clear();
@@ -351,5 +353,88 @@ describe("share link flow", () => {
     );
     expect(window.location.hash).toBe("");
     expect(window.localStorage.getItem("florent_save")).toBeNull();
+  });
+
+  test("copies a Lupus #s= short link when the shortener succeeds", async () => {
+    const writeText = installClipboardMock();
+    const createSpy = vi
+      .spyOn(shortLink, "createShortLink")
+      .mockResolvedValue({ ok: true, id: "1Le1MvEghg" });
+    render(<Home />);
+
+    fireEvent.change(screen.getByLabelText(/^list name$/i), {
+      target: { value: "ColoRush" },
+    });
+    fireEvent.change(screen.getByLabelText(/author/i), {
+      target: { value: "Phaedrus" },
+    });
+    fireEvent.click(getQueueItem(/^Farm$/i));
+    fireEvent.click(screen.getByRole("button", { name: /share link/i }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    const copiedURL = writeText.mock.calls[0]?.[0] ?? "";
+    expect(copiedURL).toMatch(/\/#s=1Le1MvEghg$/);
+    expect(window.location.hash).toBe("#s=1Le1MvEghg");
+    expect(await screen.findByText(/Short link copied/i)).toBeInTheDocument();
+  });
+
+  test("falls back to full #q= link when the shortener server is unreachable", async () => {
+    const writeText = installClipboardMock();
+    vi.spyOn(shortLink, "createShortLink").mockResolvedValue({
+      ok: false,
+      reason: "network",
+    });
+    render(<Home />);
+
+    fireEvent.change(screen.getByLabelText(/^list name$/i), {
+      target: { value: "Offline Build" },
+    });
+    fireEvent.click(getQueueItem(/^Farm$/i));
+    fireEvent.click(screen.getByRole("button", { name: /share link/i }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedURL = writeText.mock.calls[0]?.[0] ?? "";
+    expect(copiedURL).toContain("#q=");
+    expect(
+      await screen.findByText(/Short link unavailable — copied full link/i),
+    ).toBeInTheDocument();
+  });
+
+  test("loads a shared build from a #s= short link on mount and keeps #s= in the URL bar", async () => {
+    const commands: Parameters<typeof encodeGameState>[1] = [["q", 0, 11, 1]];
+    const encoded = encodeGameState([homeworldConfig], commands, {
+      name: "Short Link Opener",
+      author: "Phaedrus",
+      sharedAt: "2026-12-26T11:40:45.140Z",
+    });
+    const fetchSpy = vi
+      .spyOn(shortLink, "fetchShortLink")
+      .mockResolvedValue({ ok: true, id: "1Le1MvEghg", code: encoded });
+    window.history.replaceState(null, "", "/#s=1Le1MvEghg");
+
+    render(<Home />);
+
+    await screen.findByRole("button", { name: /edit bl/i });
+    expect(fetchSpy).toHaveBeenCalledWith("1Le1MvEghg");
+    expect(
+      screen.getByRole("heading", { name: "Short Link Opener" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("by Phaedrus")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#s=1Le1MvEghg");
+  });
+
+  test("shows a clear error when a #s= short link is not found", async () => {
+    vi.spyOn(shortLink, "fetchShortLink").mockResolvedValue({
+      ok: false,
+      reason: "not_found",
+    });
+    window.history.replaceState(null, "", "/#s=missing000");
+
+    render(<Home />);
+
+    expect(
+      await screen.findByText(/Shared build link was not found/i),
+    ).toBeInTheDocument();
   });
 });

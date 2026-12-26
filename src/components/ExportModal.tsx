@@ -39,6 +39,8 @@ export interface ExportModalProps {
   exportMode?: 'current' | 'full';
   /** The build list laid out like the shared-link page; when set, it is the primary image export. */
   viewImage?: SharedViewImageInput;
+  /** Optional async resolver to shorten the share link before rendering the PNG footer. */
+  resolveShareUrl?: () => Promise<string | undefined>;
 }
 
 /**
@@ -62,6 +64,7 @@ export function ExportModal({
   multiPlanetData,
   exportMode,
   viewImage,
+  resolveShareUrl,
 }: ExportModalProps) {
   const [notification, setNotification] = useState<string | null>(null);
   const [discordMessages, setDiscordMessages] = useState<string[]>([]);
@@ -242,7 +245,14 @@ export function ExportModal({
     setJsonFallback(null);
     try {
       const slug = (viewImage.name.trim() || 'build-list').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-      await deliverImage(renderSharedViewImage(viewImage), `${slug || 'build-list'}.png`);
+      const resolvedUrl = resolveShareUrl
+        ? (await resolveShareUrl()) ?? viewImage.shareUrl
+        : viewImage.shareUrl;
+      const imageInput =
+        resolvedUrl !== viewImage.shareUrl
+          ? { ...viewImage, shareUrl: resolvedUrl }
+          : viewImage;
+      await deliverImage(renderSharedViewImage(imageInput), `${slug || 'build-list'}.png`);
     } catch (error) {
       console.error('Image export error:', error);
       showNotification('Failed to export image');

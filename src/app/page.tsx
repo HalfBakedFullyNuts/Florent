@@ -54,6 +54,7 @@ import { getLogger } from "../lib/game/logger";
 import {
   buildCompactShareURL,
   buildShareURL,
+  buildShortShareURL,
   clearStateFromURL,
   decodeGameState,
   encodeCompactShareState,
@@ -63,13 +64,20 @@ import {
   getEncodedStateFromURL,
   getPlanetIndex,
   getShareMetadataFromSnapshot,
+  getShortLinkIdFromURL,
   loadStateFromLocalStorage,
   loadStateFromURL,
   normaliseShareMetadata,
   saveEncodedStateToURL,
+  saveShortLinkIdToURL,
   type ReplayDrop,
   type ShareMetadata,
 } from "../lib/game/urlState";
+import {
+  createShortLink,
+  fetchShortLink,
+  getCachedShortLinkId,
+} from "../lib/share/shortLink";
 import { formatReplayDropNotice } from "../lib/game/replayNotice";
 import { planOrderFromLane } from "../lib/game/queueReorder";
 import { STARTING_PLANET_LIMIT } from "../lib/sim/rules/constants";
@@ -187,6 +195,38 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   } finally {
     textarea?.remove();
   }
+}
+
+/**
+ * Copy asynchronously resolved text while preserving Safari/Chrome transient user activation
+ * via ClipboardItem(Promise<Blob>) when supported, falling back to writeText/execCommand.
+ */
+async function copyAsyncTextToClipboard(
+  getText: () => Promise<string>,
+): Promise<{ copied: boolean; text: string }> {
+  const textPromise = getText();
+  if (
+    typeof ClipboardItem !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.clipboard?.write === "function"
+  ) {
+    try {
+      const blobPromise = textPromise.then(
+        (text) => new Blob([text], { type: "text/plain" }),
+      );
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": blobPromise }),
+      ]);
+      const text = await textPromise;
+      return { copied: true, text };
+    } catch {
+      // Fall through to standard writeText / execCommand fallback.
+    }
+  }
+
+  const text = await textPromise;
+  const copied = await copyTextToClipboard(text);
+  return { copied, text };
 }
 
 /**
@@ -332,6 +372,9 @@ export default function Home() {
   // commands on top of the already-restored state and double-counts everything.
   const bootstrappedRef = useRef(false);
   const lastAppliedShareRef = useRef<string | null>(null);
+  const lastAppliedShortIdRef = useRef<string | null>(null);
+  const shortLinkLoadSeqRef = useRef(0);
+  const copyShareInFlightRef = useRef(false);
   const autosaveTimerRef = useRef<AutosaveTimer | null>(null);
   const restoreInProgressRef = useRef(false);
 
@@ -413,11 +456,62 @@ export default function Home() {
     }
   }, [activeShareMetadata, setShareAuthor, setShareListName]);
 
+  const loadFromShortLinkId = useCallback(
+    async (shortId: string, options?: { toast?: boolean }) => {
+      const seq = ++shortLinkLoadSeqRef.current;
+      lastAppliedShortIdRef.current = shortId;
+      setIsReplaying(true);
+      setError(null);
+
+      const result = await fetchShortLink(shortId);
+      if (seq !== shortLinkLoadSeqRef.current) return;
+
+      if (!result.ok) {
+        setIsReplaying(false);
+        lastAppliedShortIdRef.current = null;
+        if (result.reason === "not_found") {
+          setError("Shared build link was not found or may have expired.");
+        } else if (result.reason === "invalid") {
+          setError("Shared build link could not be loaded.");
+        } else {
+          setError("Could not reach the short link server. Check your connection and reload.");
+        }
+        return;
+      }
+
+      const snapshot = decodeGameState(result.code);
+      if (!snapshot) {
+        setIsReplaying(false);
+        lastAppliedShortIdRef.current = null;
+        setError("Shared build link could not be loaded.");
+        return;
+      }
+
+      lastAppliedShareRef.current = result.code;
+      restoreShareSnapshot(snapshot, result.code, { shared: true });
+      if (options?.toast) {
+        showTimedToast("Shared build list loaded from link");
+      }
+    },
+    [restoreShareSnapshot, setError, setIsReplaying, showTimedToast],
+  );
+
   useEffect(() => {
     setIsMounted(true);
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
     hydrateClientPreferences();
+
+    // Short link (#s= or ?s=) takes priority over localStorage just like #q= / #state=.
+    const shortIdFromURL = getShortLinkIdFromURL();
+    if (shortIdFromURL) {
+      void loadFromShortLinkId(shortIdFromURL);
+      return () => {
+        shortLinkLoadSeqRef.current += 1;
+        bootstrappedRef.current = false;
+        resetStore();
+      };
+    }
 
     // Load state from URL or LocalStorage after hydration. URL wins so an
     // incoming shared build is not masked by this device's last local save.
@@ -455,10 +549,11 @@ export default function Home() {
     }
 
     return () => {
+      shortLinkLoadSeqRef.current += 1;
       bootstrappedRef.current = false;
       resetStore();
     };
-  }, [hydrateClientPreferences, resetStore, restoreShareSnapshot]);
+  }, [hydrateClientPreferences, loadFromShortLinkId, resetStore, restoreShareSnapshot]);
 
   useEffect(() => {
     if (activeShareMetadata) {
@@ -468,8 +563,10 @@ export default function Home() {
 
   const resetToCleanState = useCallback(
     (message?: string) => {
+      shortLinkLoadSeqRef.current += 1;
       resetStore();
       lastAppliedShareRef.current = null;
+      lastAppliedShortIdRef.current = null;
       localStorage.removeItem(WAIT_CODE_STAGE_STORAGE_KEY);
       localStorage.removeItem(EXTENDED_VIEW_STORAGE_KEY);
       localStorage.removeItem(WAIT_CODE_COUNTS_STORAGE_KEY);
@@ -483,6 +580,14 @@ export default function Home() {
 
   useEffect(() => {
     const handleHashChange = () => {
+      const shortId = getShortLinkIdFromURL();
+      if (shortId) {
+        if (shortId === lastAppliedShortIdRef.current) return;
+        void loadFromShortLinkId(shortId, { toast: true });
+        return;
+      }
+
+      lastAppliedShortIdRef.current = null;
       const encoded = getEncodedStateFromURL();
       if (!encoded) {
         resetToCleanState("Build list reset");
@@ -513,7 +618,7 @@ export default function Home() {
 
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
-  }, [resetToCleanState, restoreShareSnapshot, setError, showTimedToast]);
+  }, [loadFromShortLinkId, resetToCleanState, restoreShareSnapshot, setError, showTimedToast]);
 
   // Get current planet ID (only changes when switching planets, not on every mutation)
   const currentPlanetId = gameState.currentPlanetId;
@@ -563,8 +668,13 @@ export default function Home() {
             gameState,
             activeShareMetadata,
           );
-          saveEncodedStateToURL(encoded);
-          lastAppliedShareRef.current = encoded;
+          const preserveShortUrl =
+            isSharedBuildPreviewOpen && lastAppliedShortIdRef.current !== null;
+          if (!preserveShortUrl) {
+            lastAppliedShortIdRef.current = null;
+            saveEncodedStateToURL(encoded);
+            lastAppliedShareRef.current = encoded;
+          }
 
           if (getLogger().isEnabled()) {
             console.log("[URL State] Saved:", {
@@ -577,14 +687,16 @@ export default function Home() {
 
           // Push to IndexedDB ring buffer so the user can revert auto-saves.
           // pushHistory dedupes against the most-recent identical encoded payload.
-          const summary = buildSaveSummaryFromConfigs(
-            planetConfigs as Array<{ n?: string }>,
-            commands,
-            activeShareMetadata
-          );
-          pushHistory(encoded, summary).catch((e) =>
-            console.warn("[saves] history push failed:", e),
-          );
+          if (!preserveShortUrl) {
+            const summary = buildSaveSummaryFromConfigs(
+              planetConfigs as Array<{ n?: string }>,
+              commands,
+              activeShareMetadata
+            );
+            pushHistory(encoded, summary).catch((e) =>
+              console.warn("[saves] history push failed:", e),
+            );
+          }
         }
       } catch (error) {
         console.error("[URL State] Failed to save:", error);
@@ -592,7 +704,7 @@ export default function Home() {
     }, 1000); // Debounce: wait 1 second after last change
 
     return () => clearAutosaveTimer(autosaveTimerRef);
-  }, [gameState, commandHistory, activeShareMetadata]);
+  }, [gameState, commandHistory, activeShareMetadata, isSharedBuildPreviewOpen]);
 
   // Discreetly log qualifying plans to the write-only Lupus collector after 30s idle.
   useEffect(() => {
@@ -2581,7 +2693,11 @@ export default function Home() {
       let shareUrl: string | undefined;
       if (commandHistory.getCommands().length > 0) {
         const metadata = normaliseShareMetadata({ name: name || "Build list", author, sharedAt: new Date().toISOString() });
-        shareUrl = buildCompactShareURL(encodeCompactShareState(gameState, metadata));
+        const encoded = encodeCompactShareState(gameState, metadata);
+        const cachedShortId = getCachedShortLinkId(encoded);
+        shareUrl = cachedShortId
+          ? buildShortShareURL(cachedShortId)
+          : buildCompactShareURL(encoded);
       }
       return {
         name,
@@ -2662,7 +2778,7 @@ export default function Home() {
     }
   }, [gameState, commandHistory, activeShareMetadata]);
 
-  const buildCurrentShareURL = useCallback(
+  const buildCurrentSharePayload = useCallback(
     (metadata?: ShareMetadata | null) => {
       const commands = commandHistory.getCommands();
       if (commands.length === 0) return null;
@@ -2671,22 +2787,26 @@ export default function Home() {
         gameState,
         metadata ?? activeShareMetadata,
       );
-      lastAppliedShareRef.current = encoded;
-      const url = buildCompactShareURL(encoded);
-      if (typeof window !== "undefined") {
-        try {
-          window.history.replaceState(window.history.state, "", url);
-        } catch {
-          // Keep sharing functional even if history replacement fails.
-        }
-      }
       return {
         commandCount: commands.length,
-        url,
+        encoded,
+        fallbackUrl: buildCompactShareURL(encoded),
       };
     },
     [gameState, commandHistory, activeShareMetadata],
   );
+
+  const resolveShareUrlForExport = useCallback(async () => {
+    const metadata = normaliseShareMetadata({
+      name: shareListName.trim() || activeShareMetadata?.name || "Build list",
+      author: shareAuthor.trim() || activeShareMetadata?.author || undefined,
+      sharedAt: new Date().toISOString(),
+    });
+    const payload = buildCurrentSharePayload(metadata);
+    if (!payload) return undefined;
+    const shortRes = await createShortLink(payload.encoded);
+    return shortRes.ok ? buildShortShareURL(shortRes.id) : payload.fallbackUrl;
+  }, [activeShareMetadata, buildCurrentSharePayload, shareAuthor, shareListName]);
 
   const buildCurrentDebugURL = useCallback(
     (metadata?: ShareMetadata | null) => {
@@ -2747,28 +2867,71 @@ export default function Home() {
   const showToast = showTimedToast;
 
   const handleCopyShareLink = async () => {
+    if (copyShareInFlightRef.current) return;
     const metadata = getShareMetadataForCurrentBuild();
     if (!metadata) return;
 
-    const share = buildCurrentShareURL(metadata);
-    if (!share) {
+    const payload = buildCurrentSharePayload(metadata);
+    if (!payload) {
       showToast("No queued plan to share yet");
       return;
     }
-    const { commandCount: cmds, url } = share;
-    const copied = await copyTextToClipboard(url);
-    if (!copied) {
-      showToast("Could not copy — clipboard unavailable");
-      return;
-    }
+
+    copyShareInFlightRef.current = true;
+    let shortened = false;
+    let fallbackReason: string | null = null;
     try {
-      if (shareAuthor.trim()) {
-        window.localStorage.setItem(SHARE_AUTHOR_STORAGE_KEY, shareAuthor.trim());
+      const { commandCount: cmds, encoded, fallbackUrl } = payload;
+      const { copied } = await copyAsyncTextToClipboard(async () => {
+        const res = await createShortLink(encoded);
+        if (res.ok) {
+          shortened = true;
+          lastAppliedShortIdRef.current = res.id;
+          lastAppliedShareRef.current = encoded;
+          saveShortLinkIdToURL(res.id);
+          return buildShortShareURL(res.id);
+        }
+        fallbackReason = res.reason;
+        lastAppliedShortIdRef.current = null;
+        lastAppliedShareRef.current = encoded;
+        if (typeof window !== "undefined") {
+          try {
+            window.history.replaceState(window.history.state, "", fallbackUrl);
+          } catch {
+            // Keep sharing functional even if history replacement fails.
+          }
+        }
+        return fallbackUrl;
+      });
+
+      if (!copied) {
+        showToast("Could not copy — clipboard unavailable");
+        return;
       }
-    } catch {
-      /* ignore */
+      try {
+        if (shareAuthor.trim()) {
+          window.localStorage.setItem(SHARE_AUTHOR_STORAGE_KEY, shareAuthor.trim());
+        }
+      } catch {
+        /* ignore */
+      }
+
+      if (shortened) {
+        showToast(
+          `Short link copied — "${metadata.name}" by ${metadata.author}, ${cmds} command${cmds === 1 ? "" : "s"}`,
+        );
+      } else if (fallbackReason && fallbackReason !== "localhost") {
+        showToast(
+          `Short link unavailable — copied full link ("${metadata.name}")`,
+        );
+      } else {
+        showToast(
+          `Link copied — "${metadata.name}" by ${metadata.author}, ${cmds} command${cmds === 1 ? "" : "s"}`,
+        );
+      }
+    } finally {
+      copyShareInFlightRef.current = false;
     }
-    showToast(`Link copied — "${metadata.name}" by ${metadata.author}, ${cmds} command${cmds === 1 ? "" : "s"}`);
   };
 
   const handleCopyDebugState = async () => {
@@ -3126,6 +3289,7 @@ export default function Home() {
           currentTurn={exportSnapshot.currentTurn}
           multiPlanetData={exportSnapshot.multiPlanetData}
           viewImage={exportSnapshot.viewImage}
+          resolveShareUrl={resolveShareUrlForExport}
         />
       )}
 

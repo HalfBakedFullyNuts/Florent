@@ -3,14 +3,17 @@ import LZString from 'lz-string';
 import {
   buildCompactShareURL,
   buildShareURL,
+  buildShortShareURL,
   CommandHistory,
   decodeGameState,
   encodeCompactShareState,
   encodeGameState,
   getEncodedStateFromURL,
   getShareMetadataFromSnapshot,
+  getShortLinkIdFromURL,
   loadStateFromURL,
   saveEncodedStateToURL,
+  saveShortLinkIdToURL,
   clearStateFromURL,
   replayCommands,
   type ReplayDrop,
@@ -422,5 +425,22 @@ describe('accepted resource shortfalls survive saving and sharing', () => {
     plHistory.recordQueueResearch('pl_100', 'pl-100');
     expect(plHistory.getCommands()).toHaveLength(1);
     expect(decodeGameState(encodeGameState([homeworldConfig], plHistory.getCommands()))?.cmds).toEqual(plHistory.getCommands());
+  });
+
+  test('builds, saves, and parses #s= and ?s= short link URLs', () => {
+    window.history.replaceState(null, '', '/');
+    expect(getShortLinkIdFromURL()).toBeNull();
+
+    const url = buildShortShareURL('1Le1MvEghg');
+    expect(url).toMatch(/\/#s=1Le1MvEghg$/);
+
+    saveShortLinkIdToURL('1Le1MvEghg');
+    expect(window.location.hash).toBe('#s=1Le1MvEghg');
+    expect(getShortLinkIdFromURL()).toBe('1Le1MvEghg');
+
+    window.history.replaceState(null, '', '/?s=QueryId123');
+    expect(getShortLinkIdFromURL()).toBe('QueryId123');
+
+    window.history.replaceState(null, '', '/');
   });
 });
