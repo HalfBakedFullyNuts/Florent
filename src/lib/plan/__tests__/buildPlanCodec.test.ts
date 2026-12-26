@@ -127,4 +127,161 @@ describe('BuildPlan v5 snapshot codec (p5.)', () => {
     expect(matT20.completedCounts.metal_mine).toBe(origT20.completedCounts.metal_mine);
     expect(matT20.population.workersTotal).toBe(origT20.population.workersTotal);
   });
+
+  it('roundtrips invasion expansions, travelChoice, custom starting structures, 128 varint boundary, and by-name fallback entries', () => {
+    const plan = {
+      schemaVersion: 5 as const,
+      planets: [
+        {
+          id: 'planet-1',
+          config: {
+            name: 'Homeworld',
+            startTurn: 1,
+            abundance: { metal: 1, mineral: 1, food: 1, energy: 1, research_points: 1 },
+            space: { groundCap: 60, orbitalCap: 40 },
+            starting: {
+              workersTotal: 20000,
+              structures: { metal_mine: 3, mineral_extractor: 2, farm: 1, solar_generator: 1 },
+            },
+          },
+          lanes: {
+            building: [
+              { kind: 'item' as const, itemId: 'future_custom_building', quantity: 128 },
+              { kind: 'item' as const, itemId: 'future_shortfall_building', quantity: 2, allowShortfall: true },
+              { kind: 'demolish' as const, targetId: 'future_custom_building' },
+            ],
+            ship: [{ kind: 'item' as const, itemId: 'fighter', quantity: 128 }],
+            colonist: [{ kind: 'item' as const, itemId: 'soldier', quantity: 256 }],
+          },
+        },
+        {
+          id: 'planet-2',
+          config: {
+            name: 'Invaded World',
+            startTurn: 12,
+            abundance: { metal: 1, mineral: 1, food: 1, energy: 1, research_points: 1 },
+            space: { groundCap: 60, orbitalCap: 40 },
+            starting: {
+              workersTotal: 0,
+              structures: { metal_mine: 0, mineral_extractor: 0, farm: 0, solar_generator: 0 },
+            },
+            expansion: {
+              method: 'invasion' as const,
+              travelChoice: 'galaxy_to_galaxy' as const,
+              travelTicks: 128,
+              sourcePlanetIndex: 0,
+              departureTurn: 4,
+              soldierCost: 500,
+            },
+          },
+          lanes: { building: [], ship: [], colonist: [] },
+        },
+      ],
+      research: [{ kind: 'research' as const, itemId: 'future_custom_research' }],
+      flights: [
+        {
+          id: 'tr_1',
+          sourcePlanetIndex: 0,
+          destPlanetIndex: 1,
+          shipId: 'merchant' as const,
+          shipCount: 2,
+          departureTurn: 12,
+          travelTicks: 4,
+          cargo: {
+            metal: 128,
+            mineral: 256,
+            food: 64,
+            energy: 32,
+            workers: 500,
+            soldiers: 100,
+            scientists: 50,
+          },
+        },
+      ],
+    };
+
+    const encoded = encodeBuildPlan(plan);
+    const decoded = decodeBuildPlan(encoded);
+    expect(decoded).toEqual(plan);
+  });
+
+  it('rejects wrong version, trailing bytes, invalid share marker, and zero-planet payloads', () => {
+    const valid = encodeBuildPlan({
+      schemaVersion: 5,
+      planets: [
+        {
+          id: 'planet-1',
+          config: {
+            name: 'Homeworld',
+            startTurn: 1,
+            abundance: { metal: 1, mineral: 1, food: 1, energy: 1, research_points: 1 },
+            space: { groundCap: 60, orbitalCap: 40 },
+            starting: {
+              workersTotal: 0,
+              structures: { metal_mine: 0, mineral_extractor: 0, farm: 0, solar_generator: 0 },
+            },
+          },
+          lanes: { building: [], ship: [], colonist: [] },
+        },
+      ],
+      research: [],
+      flights: [],
+    });
+
+    const rawBytes = Buffer.from(valid.slice(PLAN_SNAPSHOT_PREFIX.length), 'base64url');
+    // Wrong version byte (4 instead of 5)
+    const badVersion = Buffer.from(rawBytes);
+    badVersion[0] = 4;
+    expect(decodeBuildPlan(`${PLAN_SNAPSHOT_PREFIX}${badVersion.toString('base64url')}`)).toBeNull();
+
+    // Zero planets
+    const zeroPlanets = Buffer.from(rawBytes);
+    zeroPlanets[1] = 0;
+    expect(decodeBuildPlan(`${PLAN_SNAPSHOT_PREFIX}${zeroPlanets.toString('base64url')}`)).toBeNull();
+
+    // Invalid share marker byte (2 instead of 0/1)
+    const badShare = Buffer.from(rawBytes);
+    badShare[badShare.length - 1] = 2;
+    expect(decodeBuildPlan(`${PLAN_SNAPSHOT_PREFIX}${badShare.toString('base64url')}`)).toBeNull();
+
+    // Trailing garbage byte
+    const withTrailing = Buffer.concat([rawBytes, Buffer.from([0x99])]);
+    expect(decodeBuildPlan(`${PLAN_SNAPSHOT_PREFIX}${withTrailing.toString('base64url')}`)).toBeNull();
+  });
+
+  it('detects empty vs non-empty plans across every lane, research, and flights', () => {
+    const base = extractBuildPlan(createInitialGameState());
+    expect(isBuildPlanEmpty(base)).toBe(true);
+    expect(isBuildPlanEmpty({ ...base, planets: [] })).toBe(true);
+    expect(isBuildPlanEmpty({ ...base, research: [{ kind: 'wait', turns: 1 }] })).toBe(false);
+    expect(
+      isBuildPlanEmpty({
+        ...base,
+        flights: [
+          {
+            id: 'tr_1',
+            sourcePlanetIndex: 0,
+            destPlanetIndex: 0,
+            shipId: 'freighter',
+            shipCount: 1,
+            departureTurn: 1,
+            travelTicks: 1,
+            cargo: createEmptyTransportCargo(),
+          },
+        ],
+      }),
+    ).toBe(false);
+
+    const withShip = {
+      ...base,
+      planets: [{ ...base.planets[0], lanes: { building: [], ship: [{ kind: 'wait' as const, turns: 1 }], colonist: [] } }],
+    };
+    expect(isBuildPlanEmpty(withShip)).toBe(false);
+
+    const withColonist = {
+      ...base,
+      planets: [{ ...base.planets[0], lanes: { building: [], ship: [], colonist: [{ kind: 'wait' as const, turns: 1 }] } }],
+    };
+    expect(isBuildPlanEmpty(withColonist)).toBe(false);
+  });
 });

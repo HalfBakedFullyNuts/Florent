@@ -94,6 +94,22 @@ describe('findShortfallChoice', () => {
     const { itemId } = controller.queueItem(1, 'farm', 1);
     expect(findShortfallChoice(controller, 1, 'building', itemId!)).toBeNull();
   });
+
+  it('throws in beginPlanGuard and returns null in findShortfallChoice for out-of-range planTurn', () => {
+    const controller = setup();
+    expect(() => beginPlanGuard(controller, 9999)).toThrow(/No plan state at T9999/);
+    expect(findShortfallChoice(controller, 9999, 'building', 'missing')).toBeNull();
+  });
+
+  it('returns null in findShortfallChoice when a queued entry waits for lane slot rather than stock', () => {
+    const controller = setup();
+    const farm = controller.queueItem(1, 'farm', 1);
+    const mine = controller.queueItem(1, 'metal_mine', 1);
+    expect(farm.success).toBe(true);
+    expect(mine.success).toBe(true);
+    // metal_mine starts at T5 (after Farm finishes on T4), not delayed by stock -> no shortfall speedup
+    expect(findShortfallChoice(controller, 1, 'building', mine.itemId!)).toBeNull();
+  });
 });
 
 describe('CommandHistory checkpoints', () => {

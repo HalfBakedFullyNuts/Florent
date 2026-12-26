@@ -41,3 +41,7 @@ tsconfig.tsbuildinfo
 
 logs/
 *.zip
+
+# Mutation testing (local F: scratch & reports)
+.stryker-tmp/
+reports/

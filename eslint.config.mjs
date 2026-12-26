@@ -28,6 +28,8 @@ const eslintConfig = defineConfig([
   },
   globalIgnores([
     '.next/**',
+    '.stryker-tmp/**',
+    'reports/**',
     'out/**',
     'build/**',
     'coverage/**',
@@ -35,6 +37,7 @@ const eslintConfig = defineConfig([
     // Dev-only node scripts/pages; never linted by the former `next lint`
     'scripts/**',
     'next-env.d.ts',
+    'stryker.config.mjs',
   ]),
 ]);
 

@@ -207,4 +207,124 @@ describe('official game-config Sunday sync', () => {
     expect(defs.ql_5.effectsOnComplete.queue_length).toBe(5);
     expect(defs.planet_limit_upgrade_1).toBeUndefined();
   });
+
+  it('maps housing, granted space, growth bonuses, spy upgrades, unlocks, upkeep, and rejects invalid payloads', () => {
+    expect(() =>
+      syncGameDataFromOfficialConfig(null as unknown as OfficialGameConfig, gameData as unknown as FlorentGameData),
+    ).toThrow(/Invalid official game-config payload/i);
+
+    const official: OfficialGameConfig = {
+      meta: {
+        game: 'Infinite Conflict',
+        game_version: '1.0.200',
+        exported_at: '2026-12-27',
+        format_version: 1,
+      },
+      starting: {
+        ruler: { research_points: 100, planet_limit: 6, queue_limit: 4, spy_limit: 1, research: [] },
+      },
+      buildings: [
+        {
+          id: 1,
+          slug: 'land-reclamation',
+          name: 'Land Reclamation',
+          category: 'civic',
+          buildable: true,
+          build_turns: 24,
+          demolish_turns: null,
+          max_per_planet: null,
+          replaced_by: null,
+          cost: {},
+          reserved_while_building: { worker: 50000 },
+          production: {},
+          upkeep: { energy: 15 },
+          storage: { worker: 25000 },
+          abundance_bonus: {},
+          interest_bonus_percent: { worker: 0.5 },
+          granted_on_completion: { ground: 1, orbit: 2 },
+          requires: { buildings: [], research: [] },
+        },
+        {
+          id: 2,
+          slug: 'launch-site',
+          name: 'Launch Site',
+          category: 'civic',
+          buildable: true,
+          build_turns: 8,
+          demolish_turns: 4,
+          max_per_planet: 1,
+          replaced_by: null,
+          cost: { metal: 15000, ground: 2 },
+          reserved_while_building: { worker: 25000 },
+          production: {},
+          upkeep: { energy: 10 },
+          storage: {},
+          abundance_bonus: {},
+          interest_bonus_percent: {},
+          granted_on_completion: {},
+          requires: { buildings: [], research: [] },
+        },
+      ],
+      units: [
+        {
+          id: 1,
+          slug: 'merchant',
+          name: 'Merchant',
+          build_turns: 10,
+          drive: 1,
+          can_colonise: false,
+          can_invade: false,
+          max_per_planet: 5,
+          max_per_fleet: null,
+          max_per_ruler: null,
+          cost: { metal: 48000, mineral: 36000 },
+          reserved_while_building: { worker: 50000 },
+          cargo: { metal: 240000 },
+          requires: { buildings: ['launch-site'], research: ['merchant-research'] },
+        },
+      ],
+      training: [],
+      research: [
+        {
+          id: 1,
+          slug: 'spy-limit-upgrade-2',
+          name: 'Spy Limit Upgrade 2',
+          turns: 14,
+          known_at_start: false,
+          cost: { research: 500 },
+          requires: { research: [] },
+          grants: { spy_limit: 1 },
+          unlocks: { buildings: ['launch-site'], units: ['merchant'], spy_mission: null },
+        },
+      ],
+    };
+
+    const first = syncGameDataFromOfficialConfig(official, gameData as unknown as FlorentGameData);
+    const defs = loadGameData(first.gameData as never);
+    expect(defs.land_reclamation.effectsOnComplete.space_ground_cap).toBe(1);
+    expect(defs.land_reclamation.effectsOnComplete.space_orbital_cap).toBe(2);
+    expect(defs.land_reclamation.effectsOnComplete.housing_worker_cap).toBe(25000);
+    expect(defs.land_reclamation.upkeepPerUnit.energy).toBe(15);
+    expect(defs.spy_limit_2.effectsOnComplete.unlocks_structure).toBe('launch_site');
+    expect(defs.spy_limit_2.effectsOnComplete.unlocks_unit).toBe('merchant');
+    expect(defs.merchant.prerequisites).toContain('spy_limit_2');
+    // Preserves UNLOCK_CATEGORY on launch_site and special text on merchant
+    const launchRaw = first.gameData.structures.find((s) => s.id === 'launch_site') as {
+      operations: { effects: Array<{ type: string }> };
+    };
+    expect(launchRaw.operations.effects.some((e) => e.type === 'UNLOCK_CATEGORY')).toBe(true);
+    const merchantRaw = first.gameData.units.find((u) => u.id === 'merchant') as {
+      max_per_planet?: number;
+      special?: string;
+    };
+    expect(merchantRaw.max_per_planet).toBe(5);
+    expect(typeof merchantRaw.special).toBe('string');
+
+    // Re-syncing identical data reports hasChanges === false
+    const second = syncGameDataFromOfficialConfig(official, first.gameData);
+    expect(second.summary.hasChanges).toBe(false);
+    expect(second.summary.structuresChanged).toEqual([]);
+    expect(second.summary.unitsChanged).toEqual([]);
+    expect(second.summary.researchChanged).toEqual([]);
+  });
 });
