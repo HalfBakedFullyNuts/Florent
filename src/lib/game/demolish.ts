@@ -22,56 +22,10 @@
  * ensuring their queue stays consistent.
  */
 
-import type { PlanetState, ItemDefinition, LaneId, UnitType } from '../sim/engine/types';
-import { DEMOLISH_PREFIX, demolishTarget } from '../sim/engine/demolish';
+import type { PlanetState } from '../sim/engine/types';
+import { DEMOLISH_PREFIX, createDemolishDef, demolishTarget } from '../sim/engine/demolish';
 
-export { DEMOLISH_PREFIX, demolishTarget };
-
-/**
- * Create the synthetic ItemDefinition for demolishing `structureId`.
- * The def is registered in the engine defs catalog at queue time so the engine
- * can look it up normally (validation, worker reservation, completion).
- */
-export function createDemolishDef(
-  structureId: string,
-  defs: Record<string, ItemDefinition>,
-): ItemDefinition {
-  const target = defs[structureId];
-  if (!target) throw new Error(`createDemolishDef: no def for "${structureId}"`);
-
-  const baseDuration = target.durationTurns ?? 1;
-  const demolishDuration = Math.max(1, Math.ceil(baseDuration / 2));
-
-  return {
-    id: `${DEMOLISH_PREFIX}${structureId}`,
-    name: `Demolish ${target.name}`,
-    lane: 'building' as LaneId,
-    type: 'structure' as UnitType,
-    tier: target.tier ?? 0,
-    durationTurns: demolishDuration,
-    costsPerUnit: {
-      metal: 0,
-      mineral: 0,
-      food: 0,
-      energy: 0,
-      research_points: 0,
-      workers: target.costsPerUnit?.workers ?? 0,
-      space: 0,
-      space_orbital: 0,
-    },
-    effectsOnComplete: {},
-    upkeepPerUnit: {
-      metal: 0,
-      mineral: 0,
-      food: 0,
-      energy: 0,
-      research_points: 0,
-    },
-    // Waits in queue until the target building actually exists.
-    prerequisites: [structureId],
-    isAbundanceScaled: false,
-  };
-}
+export { DEMOLISH_PREFIX, createDemolishDef, demolishTarget };
 
 /**
  * Returns true if the building can be scheduled for demolition without

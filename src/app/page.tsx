@@ -52,14 +52,13 @@ import { canDemolish, createDemolishDef, DEMOLISH_PREFIX } from "../lib/game/dem
 import { setupLogging } from "../lib/game/logging-utils";
 import { getLogger } from "../lib/game/logger";
 import {
-  CommandHistory,
-  type CommandHistoryCheckpoint,
   buildCompactShareURL,
   buildShareURL,
   clearStateFromURL,
   decodeGameState,
   encodeCompactShareState,
   encodeGameState,
+  encodePlanSnapshotState,
   extractPlanetConfigs,
   getEncodedStateFromURL,
   getPlanetIndex,
@@ -67,7 +66,6 @@ import {
   loadStateFromLocalStorage,
   loadStateFromURL,
   normaliseShareMetadata,
-  replayCommands,
   saveEncodedStateToURL,
   type ReplayDrop,
   type ShareMetadata,
@@ -109,20 +107,28 @@ import {
 import { LaneTabs } from "../components/LaneTabs";
 import { CargoCatalogPanel, CargoQueuePanel } from "../components/CargoLanePanels";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { ALL_LANES, LANE_CONFIG, type WorkbenchTab } from "../lib/constants/lanes";
+import { ALL_LANES, LANE_CONFIG } from "../lib/constants/lanes";
 import { formatScore, formatWithK } from "@/components/ui/resources";
-import { Bug, Link2, ListOrdered, ListPlus, ListTree, RotateCcw, Save, Upload } from "lucide-react";
+import { Bug, ListOrdered, ListPlus, ListTree, RotateCcw } from "lucide-react";
 import { DependencyWarningModal } from "../components/DependencyWarningModal";
 import { PlanCheckDialog, type PlanCheckAction } from "../components/PlanCheckDialog";
-import { UndoStack } from "../lib/game/undoStack";
 import { cloneState } from "../lib/sim/engine/helpers";
 import { BuildListOverviewModal, type TurnStats } from "../components/BuildListOverviewModal";
 import { beginPlanGuard, diagnoseController, findShortfallChoice } from "../lib/game/planGuard";
-import { describePlanProblem, problemsByEntry, type PlanProblem } from "../lib/game/planDiagnostics";
+import { describePlanProblem, problemsByEntry } from "../lib/game/planDiagnostics";
 import { PlanetActionsModal } from "../components/PlanetActionsModal";
 import { SavesModal } from "../components/SavesModal";
-import { BuildListSelector } from "../components/BuildListSelector";
 import { SharedBuildListView, buildSharedBuildListSummary } from "../components/SharedBuildListView";
+import { PlannerHeader } from "../components/PlannerHeader";
+import { WaitCodeModal } from "../components/WaitCodeModal";
+import {
+  EXTENDED_VIEW_STORAGE_KEY,
+  SHARE_AUTHOR_STORAGE_KEY,
+  WAIT_CODE_COUNTS_STORAGE_KEY,
+  WAIT_CODE_STAGE_STORAGE_KEY,
+  usePlannerStore,
+} from "../lib/state/plannerStore";
+import packageJson from "../../package.json";
 import { buildSharedLaneRows } from "../lib/export/sharedViewModel";
 import type { SharedViewImageInput } from "../lib/export/sharedViewImage";
 import {
@@ -149,17 +155,12 @@ import {
 import { buildSaveSummary, buildSaveSummaryFromConfigs } from "../lib/persistence/saveSummary";
 import { BUILD_LOG_ENABLED, submitBuildLog } from "../lib/buildlog/client";
 
-const APP_VERSION = "0.2.107";
+const APP_VERSION = packageJson.version;
 
 type LoadedGameSnapshot = NonNullable<ReturnType<typeof loadStateFromURL>>;
 type RestoreOptions = { shared?: boolean };
-const SHARE_AUTHOR_STORAGE_KEY = "florent_share_author";
-const INFINITE_CONFLICT_URL = "https://www.infiniteconflict.com/";
 const DEFAULT_VIEW_TURNS = 200;
 const EXTENDED_VIEW_TURNS = 400;
-// Versioned so unlocks and code progress saved for the old T300 range reset to the 200-turn default.
-const EXTENDED_VIEW_STORAGE_KEY = 'ic_extended_view_t400';
-const WAIT_CODE_STAGE_STORAGE_KEY = 'ic_wait_code_stage_t400';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -201,15 +202,6 @@ function buildReplayNotice(drops: ReplayDrop[], replayedState: GameState): strin
   const defs = getDefs();
   const itemNames = Object.fromEntries(Object.keys(defs).map((id) => [id, defs[id].name]));
   return formatReplayDropNotice(drops, planetNames, itemNames);
-}
-
-/** What Undo restores: one planet's plan, the global research queue and the command history. */
-interface UndoSnapshot {
-  planetId: string;
-  planStart: PlanetState | null;
-  research: GameState["globalResearch"];
-  history: CommandHistoryCheckpoint;
-  viewTurn: number;
 }
 
 function withPlanetMetadata(
@@ -259,21 +251,82 @@ export default function Home() {
     setupLogging();
   }, []);
 
-  const [commandHistory] = useState(() => new CommandHistory());
-  const [gameState, setGameState] = useState<GameState>(() =>
-    createInitialGameState(),
-  );
+  // Planner state extracted into centralized Zustand store (src/lib/state/plannerStore.ts)
+  const {
+    gameState,
+    setGameState,
+    commandHistory,
+    viewTurn,
+    setViewTurn,
+    activeTab,
+    setActiveTab,
+    mobileView,
+    setMobileView,
+    isAutoJumpEnabled,
+    setIsAutoJumpEnabled,
+    isReplaying,
+    setIsReplaying,
+    activeShareMetadata,
+    setActiveShareMetadata,
+    isSharedBuildPreviewOpen,
+    setSharedBuildPreviewOpen,
+    shareListName,
+    setShareListName,
+    shareAuthor,
+    setShareAuthor,
+    replayNotice,
+    setReplayNotice,
+    showAddPlanetModal,
+    setShowAddPlanetModal,
+    expansionMethod,
+    setExpansionMethod,
+    transportShipId,
+    setTransportShipId,
+    planetModalTurn,
+    setPlanetModalTurn,
+    editingPlanetId,
+    setEditingPlanetId,
+    planetActionsId,
+    setPlanetActionsId,
+    showExportModal,
+    setShowExportModal,
+    exportSnapshot,
+    setExportSnapshot,
+    showSavesModal,
+    setShowSavesModal,
+    showBuildOverview,
+    setShowBuildOverview,
+    waitCodeStage,
+    setWaitCodeStage,
+    showWaitCodeModal,
+    setShowWaitCodeModal,
+    extendedViewUnlocked,
+    setExtendedViewUnlocked,
+    waitCodeCounts,
+    recordWaitCodeAttempt,
+    chooseWaitCodeSignal,
+    hydrateClientPreferences,
+    error,
+    setError,
+    toast,
+    showTimedToast,
+    pendingConfirm,
+    setPendingConfirm,
+    pendingCancellation,
+    setPendingCancellation,
+    planCheck,
+    setPlanCheck,
+    cascadeWarnings,
+    setCascadeWarnings,
+    undoLabel,
+    pushUndo,
+    popUndo,
+    discardLastUndo,
+    clearUndo,
+    resetStore,
+    reconstructFromSnapshot,
+  } = usePlannerStore();
   const [isMounted, setIsMounted] = useState(false);
-  // Destructive actions wait here until the user confirms them in a ConfirmDialog.
-  const [pendingConfirm, setPendingConfirm] = useState<
-    { kind: "reset" } | { kind: "clear"; laneId: LaneId } | null
-  >(null);
-  const [isReplaying, setIsReplaying] = useState(false);
-  const [activeShareMetadata, setActiveShareMetadata] =
-    useState<ShareMetadata | null>(null);
-  const [isSharedBuildPreviewOpen, setSharedBuildPreviewOpen] = useState(false);
-  const [shareListName, setShareListName] = useState("");
-  const [shareAuthor, setShareAuthor] = useState("");
   // Bootstrap-once guard: React StrictMode runs effects twice in dev; we only
   // want to restore state on the first mount, otherwise the second run replays
   // commands on top of the already-restored state and double-counts everything.
@@ -304,11 +357,8 @@ export default function Home() {
         summary,
       }).catch((e) => console.warn("[saves] shared link save failed:", e));
     },
-    [],
+    [setActiveShareMetadata, setSharedBuildPreviewOpen],
   );
-
-  // Persistent until dismissed: plan steps the current rules rejected on load
-  const [replayNotice, setReplayNotice] = useState<string | null>(null);
 
   const restoreShareSnapshot = useCallback(
     (
@@ -316,23 +366,22 @@ export default function Home() {
       encoded?: string | null,
       options?: RestoreOptions,
     ) => {
-      // Show loading indicator first, then defer heavy replay work so the browser
+      // Show loading indicator first, then defer heavy reconstruction so the browser
       // gets a chance to paint the indicator before JS blocks the thread.
       setIsReplaying(true);
       setTimeout(() => {
         let replayedState: GameState = createInitialGameState();
         const drops: ReplayDrop[] = [];
         try {
-          replayedState = replayCommands(
-            createInitialGameState(),
-            snapshot.cmds,
+          replayedState = reconstructFromSnapshot(
+            snapshot,
             (drop) => drops.push(drop),
           );
         } finally {
           setIsReplaying(false);
         }
         setReplayNotice(buildReplayNotice(drops, replayedState));
-        commandHistory.loadFromSnapshot(snapshot.cmds);
+        usePlannerStore.getState().commandHistory.loadFromSnapshot(snapshot.cmds);
         if (encoded && options?.shared) {
           rememberOpenedSharedLink(encoded, snapshot);
         } else {
@@ -345,19 +394,16 @@ export default function Home() {
         }));
       }, 0);
     },
-    [commandHistory, rememberOpenedSharedLink],
+    [
+      reconstructFromSnapshot,
+      rememberOpenedSharedLink,
+      setActiveShareMetadata,
+      setGameState,
+      setIsReplaying,
+      setReplayNotice,
+      setSharedBuildPreviewOpen,
+    ],
   );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      setShareAuthor(
-        window.localStorage.getItem(SHARE_AUTHOR_STORAGE_KEY) ?? "",
-      );
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   useEffect(() => {
     if (!activeShareMetadata) return;
@@ -365,12 +411,13 @@ export default function Home() {
     if (activeShareMetadata.author !== "Unknown commander") {
       setShareAuthor(activeShareMetadata.author);
     }
-  }, [activeShareMetadata]);
+  }, [activeShareMetadata, setShareAuthor, setShareListName]);
 
   useEffect(() => {
     setIsMounted(true);
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
+    hydrateClientPreferences();
 
     // Load state from URL or LocalStorage after hydration. URL wins so an
     // incoming shared build is not masked by this device's last local save.
@@ -406,110 +453,32 @@ export default function Home() {
         shared: shouldRememberSharedLink,
       });
     }
-  }, [restoreShareSnapshot]);
 
-  const [showAddPlanetModal, setShowAddPlanetModal] = useState(false);
-  const [expansionMethod, setExpansionMethod] = useState<ExpansionMethod>("outpost");
-  const [transportShipId, setTransportShipId] = useState<TransportShipId | null>(null);
-  const [planetModalTurn, setPlanetModalTurn] = useState(1);
-  const [editingPlanetId, setEditingPlanetId] = useState<string | null>(null);
-  const [planetActionsId, setPlanetActionsId] = useState<string | null>(null);
-  const [viewTurn, setViewTurn] = useState(1);
-  const [isAutoJumpEnabled, setIsAutoJumpEnabled] = useState(true);
-  const [waitCodeStage, setWaitCodeStage] = useState<0 | 1 | 2>(() => {
-    if (typeof window === 'undefined') return 0;
-    const stored = localStorage.getItem(WAIT_CODE_STAGE_STORAGE_KEY);
-    const parsed = stored ? parseInt(stored, 10) : 0;
-    return (parsed === 1 || parsed === 2) ? parsed as 0 | 1 | 2 : 0;
-  });
-  const [showWaitCodeModal, setShowWaitCodeModal] = useState(false);
-  const [extendedViewUnlocked, setExtendedViewUnlocked] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem(EXTENDED_VIEW_STORAGE_KEY) === 'true';
-  });
-  const [waitCodeCounts, setWaitCodeCounts] = useState(() => {
-    if (typeof window === 'undefined') return { awoo: 0, aroo: 0 };
-    try {
-      const stored = localStorage.getItem('ic_wait_code_counts');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return {
-          awoo: typeof parsed.awoo === 'number' ? parsed.awoo : 0,
-          aroo: typeof parsed.aroo === 'number' ? parsed.aroo : 0,
-        };
-      }
-    } catch { /* ignore parse errors */ }
-    return { awoo: 0, aroo: 0 };
-  });
-  const [error, setError] = useState<string | null>(null);
-  const [showExportModal, setShowExportModal] = useState(false);
-  const [showSavesModal, setShowSavesModal] = useState(false);
-  const [exportSnapshot, setExportSnapshot] = useState<{
-    buildingLane: LaneView;
-    shipLane: LaneView;
-    colonistLane: LaneView;
-    researchLane: LaneView;
-    currentTurn: number;
-    multiPlanetData: MultiPlanetExportData;
-    viewImage?: SharedViewImageInput;
-  } | null>(null);
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("building");
-  // Mobile-only toggle between Build (Add to Queue) and Queue (Planet Queue) panels.
-  // Both render side-by-side on md+ screens; on mobile only the active one is shown.
-  const [mobileView, setMobileView] = useState<"build" | "queue">("build");
+    return () => {
+      bootstrappedRef.current = false;
+      resetStore();
+    };
+  }, [hydrateClientPreferences, resetStore, restoreShareSnapshot]);
+
   useEffect(() => {
     if (activeShareMetadata) {
       setMobileView("queue");
     }
-  }, [activeShareMetadata]);
-  // Transient toast message; null when nothing to show. Auto-clears after 3s.
-  const [toast, setToast] = useState<string | null>(null);
-  const [pendingCancellation, setPendingCancellation] = useState<{
-    laneId: "building" | "ship" | "colonist" | "research";
-    entry: LaneEntry;
-    brokenDependencies: DependentQueueItem[];
-  } | null>(null);
-  // Items auto-removed due to cascade dependency failure after a cancel
-  const [cascadeWarnings, setCascadeWarnings] = useState<
-    Array<{
-      entryId: string;
-      laneId: string;
-      reason: string;
-    }>
-  >([]);
-
-  // Undo history for queue changes; undoLabel mirrors the newest step for the Undo button.
-  const undoStackRef = useRef(new UndoStack<UndoSnapshot>());
-  const [undoLabel, setUndoLabel] = useState<string | null>(null);
-  const bumpUndo = useCallback(() => setUndoLabel(undoStackRef.current.peekLabel), []);
+  }, [activeShareMetadata, setMobileView]);
 
   const resetToCleanState = useCallback(
     (message?: string) => {
-      commandHistory.clear();
-      undoStackRef.current.clear();
-      bumpUndo();
+      resetStore();
       lastAppliedShareRef.current = null;
-      setActiveShareMetadata(null);
-      setSharedBuildPreviewOpen(false);
-      setGameState(createInitialGameState());
-      setViewTurn(1);
-      setWaitCodeStage(0);
-      setShowWaitCodeModal(false);
-      setExtendedViewUnlocked(false);
-      setWaitCodeCounts({ awoo: 0, aroo: 0 });
       localStorage.removeItem(WAIT_CODE_STAGE_STORAGE_KEY);
       localStorage.removeItem(EXTENDED_VIEW_STORAGE_KEY);
-      localStorage.removeItem('ic_wait_code_counts');
-      setPendingCancellation(null);
-      setCascadeWarnings([]);
-      setError(null);
+      localStorage.removeItem(WAIT_CODE_COUNTS_STORAGE_KEY);
       clearStateFromURL();
       if (message) {
-        setToast(message);
-        setTimeout(() => setToast(null), 3000);
+        showTimedToast(message);
       }
     },
-    [commandHistory, bumpUndo],
+    [resetStore, showTimedToast],
   );
 
   useEffect(() => {
@@ -535,17 +504,16 @@ export default function Home() {
       restoreShareSnapshot(snapshot, encoded, {
         shared: restoredAsShared,
       });
-      setToast(
+      showTimedToast(
         restoredAsShared
           ? "Shared build list loaded from link"
           : "Build list loaded from link",
       );
-      setTimeout(() => setToast(null), 3000);
     };
 
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
-  }, [resetToCleanState, restoreShareSnapshot]);
+  }, [resetToCleanState, restoreShareSnapshot, setError, showTimedToast]);
 
   // Get current planet ID (only changes when switching planets, not on every mutation)
   const currentPlanetId = gameState.currentPlanetId;
@@ -591,9 +559,8 @@ export default function Home() {
 
         // Only save if we have commands (don't save empty initial state)
         if (commands.length > 0) {
-          const encoded = encodeGameState(
-            planetConfigs,
-            commands,
+          const encoded = encodePlanSnapshotState(
+            gameState,
             activeShareMetadata,
           );
           saveEncodedStateToURL(encoded);
@@ -663,7 +630,7 @@ export default function Home() {
       setShowWaitCodeModal(true);
       setWaitCodeStage(0); // The code is spent once the dialog opens
     }
-  }, [waitCodeStage, viewTurn, extendedViewUnlocked]);
+  }, [waitCodeStage, viewTurn, extendedViewUnlocked, setShowWaitCodeModal, setWaitCodeStage]);
 
   useEffect(() => {
     if (!extendedViewUnlocked) return;
@@ -681,7 +648,7 @@ export default function Home() {
       if (!changed) return prev;
       return { ...prev, planets: new Map(prev.planets) };
     });
-  }, [extendedViewUnlocked, gameState.planets]);
+  }, [extendedViewUnlocked, gameState.planets, setGameState]);
 
   // Persist easter egg state to localStorage
   useEffect(() => {
@@ -1079,7 +1046,7 @@ export default function Home() {
   // its timeline outside React's awareness — same pattern as currentState/fullPlanState).
   const firstEmptyTurns = useMemo(() => {
     if (!controller) return { building: null, ship: null, colonist: null };
-    const getState = (turn: number) => controller.getStateAtTurn(turn);
+    const getState = (turn: number) => controller.peekStateAtTurn(turn);
     return getFirstEmptyTurns(getState, planTurn, planetTimelineEndTurn);
     // The controller mutates its timeline outside React; gameState is a deliberate cache-busting dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1293,7 +1260,7 @@ export default function Home() {
       }
 
       // Get the T1 state (where the full plan lives) to calculate first-free turn
-      const t1State = controller.getStateAtTurn(planTurn);
+      const t1State = controller.peekStateAtTurn(planTurn);
       if (!t1State) {
         return {
           allowed: false,
@@ -1310,7 +1277,7 @@ export default function Home() {
       // Validate against the state at that future turn (or T1 if lane is empty)
       const validationTurn = Math.max(1, firstFreeTurn);
       const baseValidationState =
-        controller.getStateAtTurn(validationTurn) ?? t1State;
+        controller.peekStateAtTurn(validationTurn) ?? t1State;
       const researchGate = getLocalResearchGateForItem(
         gameState,
         itemId,
@@ -1432,7 +1399,7 @@ export default function Home() {
       setCascadeWarnings([]);
       setGameState((prev) => switchPlanet(prev, planetId));
     },
-    [gameState],
+    [gameState, setCascadeWarnings, setError, setGameState],
   );
 
   const handleStartExpansion = useCallback(
@@ -1447,7 +1414,7 @@ export default function Home() {
       setPlanetModalTurn(viewTurn);
       setShowAddPlanetModal(true);
     },
-    [addPlanetBlockReason, viewTurn],
+    [addPlanetBlockReason, viewTurn, setEditingPlanetId, setError, setExpansionMethod, setPlanetModalTurn, setShowAddPlanetModal],
   );
 
   const handleColonizeFromStockpile = useCallback(
@@ -1463,7 +1430,7 @@ export default function Home() {
   const handleOpenTransport = useCallback((shipId: TransportShipId) => {
     setError(null);
     setTransportShipId(shipId);
-  }, []);
+  }, [setError, setTransportShipId]);
 
   const handleCreateTransfer = useCallback(
     (input: PlanetTransferInput) => {
@@ -1479,7 +1446,7 @@ export default function Home() {
         return false;
       }
     },
-    [gameState, commandHistory],
+    [gameState, commandHistory, setError, setGameState, setTransportShipId],
   );
 
   const handleCancelTransfer = useCallback(
@@ -1493,7 +1460,7 @@ export default function Home() {
         setError((e as Error).message || "Failed to cancel transport");
       }
     },
-    [gameState, commandHistory],
+    [gameState, commandHistory, setError, setGameState],
   );
 
   const handleEditPlanet = useCallback(
@@ -1504,7 +1471,7 @@ export default function Home() {
       setError(null);
       setPlanetActionsId(planetId);
     },
-    [gameState.planets],
+    [gameState.planets, setError, setPlanetActionsId],
   );
 
   const handleOpenModifyPlanet = useCallback(
@@ -1516,7 +1483,7 @@ export default function Home() {
       setPlanetModalTurn(planet.startTurn);
       setShowAddPlanetModal(true);
     },
-    [gameState.planets],
+    [gameState.planets, setEditingPlanetId, setPlanetActionsId, setPlanetModalTurn, setShowAddPlanetModal],
   );
 
   const handleDeletePlanet = useCallback(
@@ -1532,7 +1499,7 @@ export default function Home() {
         setPlanetActionsId(null);
       }
     },
-    [gameState, commandHistory],
+    [gameState, commandHistory, setError, setGameState, setPlanetActionsId],
   );
 
   const handleCreatePlanet = useCallback(
@@ -1594,20 +1561,10 @@ export default function Home() {
         return false;
       }
     },
-    [gameState, editingPlanetId, commandHistory, currentPlanetId, expansionMethod, currentPlanetIndex, planetModalTurn],
+    [gameState, editingPlanetId, commandHistory, currentPlanetId, expansionMethod, currentPlanetIndex, planetModalTurn, setEditingPlanetId, setError, setGameState, setViewTurn],
   );
 
-  // Command handlers
-  const [showBuildOverview, setShowBuildOverview] = useState(false);
-
-  // Pending "this change causes problems" decision; Cancel undoes the change.
-  const [planCheck, setPlanCheck] = useState<{
-    title: string;
-    description?: string;
-    problems: PlanProblem[];
-    actions: PlanCheckAction[];
-    onCancel: () => void;
-  } | null>(null);
+  // Note: showBuildOverview and planCheck live in usePlannerStore
 
   const syncPlanetFromController = useCallback(
     (turn: number) => {
@@ -1620,14 +1577,14 @@ export default function Home() {
         return syncLocalResearchGatesIfStale({ ...prev, planets });
       });
     },
-    [controller],
+    [controller, setGameState],
   );
 
   /** Saves the current plan so the next queue change can be undone. */
   const rememberForUndo = useCallback(
     (label: string) => {
       const start = controller?.getStateAtTurn(planTurn);
-      undoStackRef.current.push(
+      pushUndo(
         {
           planetId: currentPlanetId,
           planStart: start ? cloneState(start) : null,
@@ -1637,20 +1594,17 @@ export default function Home() {
         },
         label,
       );
-      bumpUndo();
     },
-    [controller, planTurn, currentPlanetId, gameState, commandHistory, viewTurn, bumpUndo],
+    [controller, planTurn, currentPlanetId, gameState, commandHistory, viewTurn, pushUndo],
   );
 
   const forgetLastUndo = useCallback(() => {
-    undoStackRef.current.discardLast();
-    bumpUndo();
-  }, [bumpUndo]);
+    discardLastUndo();
+  }, [discardLastUndo]);
 
   /** Restores the plan, research queue and command history saved before the last change. */
   const handleUndo = useCallback(() => {
-    const entry = undoStackRef.current.pop();
-    bumpUndo();
+    const entry = popUndo();
     if (!entry) return;
     const { planetId, planStart, research, history, viewTurn: turn } = entry.snapshot;
     const planet = gameState.planets.get(planetId);
@@ -1667,7 +1621,7 @@ export default function Home() {
     setPlanCheck(null);
     setCascadeWarnings([]);
     setError(null);
-  }, [gameState, commandHistory, bumpUndo]);
+  }, [gameState, commandHistory, popUndo, setGameState, setViewTurn, setPlanCheck, setCascadeWarnings, setError]);
 
   /**
    * Applies a planet queue change, then asks the player before keeping one that adds problems
@@ -1728,7 +1682,7 @@ export default function Home() {
         onCancel: undo,
       });
     },
-    [controller, planTurn, commandHistory, viewTurn, syncPlanetFromController, gameState, currentPlanetId, rememberForUndo, forgetLastUndo],
+    [controller, planTurn, commandHistory, viewTurn, syncPlanetFromController, gameState, currentPlanetId, rememberForUndo, forgetLastUndo, setCascadeWarnings, setPlanCheck, setViewTurn],
   );
 
   const handleQueueItem = useCallback(
@@ -1852,6 +1806,10 @@ export default function Home() {
       planetUnavailableReason,
       runGuarded,
       rememberForUndo,
+      setCascadeWarnings,
+      setError,
+      setGameState,
+      setViewTurn,
     ],
   );
 
@@ -1879,16 +1837,10 @@ export default function Home() {
         setError(`Cannot queue demolition: ${result.reason ?? 'unknown error'}`);
       }
     },
-    [controller, currentState, defs, planTurn, rememberForUndo, forgetLastUndo],
+    [controller, currentState, defs, planTurn, rememberForUndo, forgetLastUndo, setCascadeWarnings, setError, setGameState],
   );
 
-  const recordWaitCodeAttempt = useCallback((waitTurns: number) => {
-    setWaitCodeStage((stage) => {
-      if (waitTurns === 99) return 1;
-      if (waitTurns === 67 && stage === 1) return 2;
-      return 0;
-    });
-  }, []);
+  // recordWaitCodeAttempt lives in usePlannerStore
 
   const handleQueueWait = useCallback(
     (
@@ -1970,16 +1922,18 @@ export default function Home() {
       recordWaitCodeAttempt,
       rememberForUndo,
       forgetLastUndo,
+      setCascadeWarnings,
+      setError,
+      setGameState,
     ],
   );
 
-  const handleWaitCodeChoice = useCallback((choice: "awoo" | "aroo") => {
-    setWaitCodeCounts((counts) => ({
-      ...counts,
-      [choice]: counts[choice] + 1,
-    }));
-    setExtendedViewUnlocked(true);
-  }, []);
+  const handleWaitCodeChoice = useCallback(
+    (choice: "awoo" | "aroo") => {
+      chooseWaitCodeSignal(choice);
+    },
+    [chooseWaitCodeSignal],
+  );
 
   // Core execution function to instantly cancel and auto-collapse queues
   const executeCancellation = useCallback(
@@ -2135,6 +2089,8 @@ export default function Home() {
       currentPlanet?.startTurn,
       isAutoJumpEnabled,
       rememberForUndo,
+      setCascadeWarnings,
+      setError,
     ],
   );
 
@@ -2168,7 +2124,7 @@ export default function Home() {
       cancelAll();
       return { entryId: entry.id, laneId };
     });
-  }, [pendingCancellation, controller, executeCancellation, runGuarded]);
+  }, [pendingCancellation, controller, executeCancellation, runGuarded, setPendingCancellation]);
 
   const handleCancelItem = useCallback(
     (laneId: "building" | "ship" | "colonist" | "research", entry: any) => {
@@ -2219,7 +2175,7 @@ export default function Home() {
         setError((e as Error).message || "Unknown error");
       }
     },
-    [controller, executeCancellation, planTurn, runGuarded],
+    [controller, executeCancellation, planTurn, runGuarded, setError, setPendingCancellation],
   );
 
   const handleClearLane = useCallback(
@@ -2345,6 +2301,9 @@ export default function Home() {
       planTurn,
       viewTurn,
       rememberForUndo,
+      setCascadeWarnings,
+      setError,
+      setGameState,
     ],
   );
 
@@ -2397,7 +2356,7 @@ export default function Home() {
         setError((e as Error).message || "Unknown error");
       }
     },
-    [controller, viewTurn, gameState, planTurn, runGuarded],
+    [controller, viewTurn, gameState, planTurn, runGuarded, setCascadeWarnings, setError, setGameState],
   );
 
   const handleReorder = useCallback(
@@ -2478,6 +2437,9 @@ export default function Home() {
       currentPlanetId,
       runGuarded,
       rememberForUndo,
+      setCascadeWarnings,
+      setError,
+      setGameState,
     ],
   );
 
@@ -2546,7 +2508,7 @@ export default function Home() {
     } catch (e) {
       setError((e as Error).message || "Unknown error");
     }
-  }, [controller, currentPlanet, gameState]);
+  }, [controller, currentPlanet, gameState, setError, setGameState, setViewTurn]);
 
   // Reset the current planet's queue to its initial starting state
   const handleResetQueue = useCallback(() => {
@@ -2561,13 +2523,12 @@ export default function Home() {
       setShowExportModal(false);
 
       commandHistory.recordResetAllPlanets();
-      undoStackRef.current.clear();
-      bumpUndo();
+      clearUndo();
       setGameState(resetState);
     } catch (e) {
       setError((e as Error).message || "Unknown error");
     }
-  }, [gameState, commandHistory, bumpUndo]);
+  }, [gameState, commandHistory, clearUndo, setError, setViewTurn, setCascadeWarnings, setEditingPlanetId, setExportSnapshot, setShowExportModal, setGameState]);
 
   const buildMultiPlanetExportData = useCallback((): MultiPlanetExportData => {
     const planets = Array.from(gameState.planets.values()).map((planet) => {
@@ -2656,6 +2617,8 @@ export default function Home() {
       viewTurn,
       buildMultiPlanetExportData,
       buildViewImageInput,
+      setExportSnapshot,
+      setShowExportModal,
     ],
   );
 
@@ -2667,16 +2630,13 @@ export default function Home() {
     [gameState, viewTurn],
   );
 
-  // Snapshot the current encoded state for the saves modal — encapsulates the
-  // same encode-once-then-summarise pattern used by the auto-save effect.
+  // Snapshot the current BuildPlan (`p5.`) for the saves modal — zero dead command history.
   const getCurrentSnapshot = useCallback(() => {
     try {
-      const planetConfigs = extractPlanetConfigs(gameState);
       const commands = commandHistory.getCommands();
       if (commands.length === 0) return null;
-      const encoded = encodeGameState(
-        planetConfigs,
-        commands,
+      const encoded = encodePlanSnapshotState(
+        gameState,
         activeShareMetadata,
       );
       const summary = buildSaveSummary(encoded);
@@ -2757,7 +2717,7 @@ export default function Home() {
           restoreInProgressRef,
           lastAppliedShareRef,
         });
-        setToast(`Loading "${label}"…`);
+        showTimedToast(`Loading "${label}"…`);
         // Reload so loadStateFromURL runs cleanly on next mount.
         setTimeout(() => window.location.reload(), 200);
       } catch (e) {
@@ -2765,13 +2725,10 @@ export default function Home() {
         setError(`Failed to restore: ${(e as Error).message}`);
       }
     },
-    [],
+    [setError, showTimedToast],
   );
 
-  const showToast = (message: string) => {
-    setToast(message);
-    setTimeout(() => setToast(null), 3000);
-  };
+  const showToast = showTimedToast;
 
   const handleCopyShareLink = async () => {
     const metadata = getShareMetadataForCurrentBuild();
@@ -2824,71 +2781,16 @@ export default function Home() {
       )}
 
       <div className="relative z-10 flex flex-1 flex-col">
-        <header className="border-b border-filament/70">
-          <div className="mx-auto flex max-w-[1800px] flex-wrap items-center gap-x-6 gap-y-3 px-4 pt-4 md:px-6">
-            <h1 className="flex items-center gap-2.5 font-display text-lg font-extrabold uppercase tracking-[0.08em] text-ink md:text-xl">
-              <span aria-hidden="true" className="h-2.5 w-2.5 rotate-45 bg-halpha shadow-[0_0_12px_rgba(242,80,140,0.8)]" />
-              <a href={INFINITE_CONFLICT_URL} target="_blank" rel="noopener noreferrer" className="rounded-sm hover:text-halpha-soft">
-                Infinite Conflict Simulator
-              </a>
-            </h1>
-            <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="btn btn-primary flex-1 sm:flex-none"
-                title="Copy a share link that opens this build list"
-              >
-                <Link2 aria-hidden="true" />
-                Copy share link
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSavesModal(true)}
-                className="btn btn-secondary flex-1 sm:flex-none"
-                title="Save, load, and import plans (stored on this device)"
-              >
-                <Save aria-hidden="true" />
-                Saves
-              </button>
-              <button
-                type="button"
-                onClick={() => openExportModal()}
-                className="btn btn-secondary flex-1 sm:flex-none"
-                title="Export build list"
-              >
-                <Upload aria-hidden="true" />
-                Export
-              </button>
-            </div>
-          </div>
-
-          <div className="mx-auto grid max-w-[1800px] gap-3 px-4 py-3 md:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-end">
-            <BuildListSelector onRestore={handleRestoreSave} />
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block min-w-0">
-                <span className="eyebrow mb-1 block">List name</span>
-                <input
-                  type="text"
-                  value={shareListName}
-                  onChange={(e) => setShareListName(e.target.value)}
-                  placeholder="Build list"
-                  className="field"
-                />
-              </label>
-              <label className="block min-w-0">
-                <span className="eyebrow mb-1 block">Author</span>
-                <input
-                  type="text"
-                  value={shareAuthor}
-                  onChange={(e) => setShareAuthor(e.target.value)}
-                  placeholder="Commander"
-                  className="field"
-                />
-              </label>
-            </div>
-          </div>
-        </header>
+        <PlannerHeader
+          shareListName={shareListName}
+          shareAuthor={shareAuthor}
+          onShareListNameChange={setShareListName}
+          onShareAuthorChange={setShareAuthor}
+          onCopyShareLink={handleCopyShareLink}
+          onOpenSaves={() => setShowSavesModal(true)}
+          onOpenExport={() => openExportModal()}
+          onRestoreSave={handleRestoreSave}
+        />
 
         {activeShareMetadata && isSharedBuildPreviewOpen ? (
           <SharedBuildListView
@@ -3266,54 +3168,13 @@ export default function Home() {
 
       {/* Easter egg: the wait-code sequence unlocks the extended planning range */}
       {showWaitCodeModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wait-code-title">
-          <div className="modal wait-code-shell max-w-md overflow-hidden p-6 text-center">
-            <div className="wait-code-spark wait-code-spark-a" />
-            <div className="wait-code-spark wait-code-spark-b" />
-            <div className="wait-code-spark wait-code-spark-c" />
-
-            <div className="relative z-10">
-              <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-panel border border-filament bg-veil font-display text-2xl font-extrabold text-halpha-soft">
-                123
-              </div>
-              <h2 id="wait-code-title" className="modal-title mb-2 text-2xl">
-                Signal found
-              </h2>
-              <p className="mx-auto mb-5 max-w-xs text-sm text-ink-2">
-                Pick a response. The extended planning range is available after either signal is sent.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleWaitCodeChoice("awoo")}
-                  className="wait-code-button rounded-panel border border-halpha/40 bg-halpha/10 px-4 py-4 text-lg font-bold text-ink transition-colors hover:bg-halpha/20"
-                >
-                  <span>awoo!</span>
-                  <span className="mt-1 block text-sm text-halpha-soft">{waitCodeCounts.awoo}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleWaitCodeChoice("aroo")}
-                  className="wait-code-button rounded-panel border border-oiii/40 bg-oiii/10 px-4 py-4 text-lg font-bold text-ink transition-colors hover:bg-oiii/20"
-                >
-                  <span>aroo!</span>
-                  <span className="mt-1 block text-sm text-oiii">{waitCodeCounts.aroo}</span>
-                </button>
-              </div>
-
-              {extendedViewUnlocked && (
-                <div className="callout mt-5 border-l-res-food justify-center font-semibold">
-                  Planning range extended to T{EXTENDED_VIEW_TURNS}.
-                </div>
-              )}
-
-              <button type="button" onClick={() => setShowWaitCodeModal(false)} className="btn btn-ghost btn-sm mt-4">
-                Continue planning
-              </button>
-            </div>
-          </div>
-        </div>
+        <WaitCodeModal
+          counts={waitCodeCounts}
+          extendedViewUnlocked={extendedViewUnlocked}
+          extendedViewTurns={EXTENDED_VIEW_TURNS}
+          onChoose={handleWaitCodeChoice}
+          onClose={() => setShowWaitCodeModal(false)}
+        />
       )}
 
       {/* Transient toast — shown after copy-link, etc. */}

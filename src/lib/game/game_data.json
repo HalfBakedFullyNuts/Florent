@@ -3,7 +3,10 @@
     "version": "3.1.0",
     "description": "Complete game definition from Infinite Conflict Units CSV. All unit and structure data sourced from official game manual. Research system added with 36 research items.",
     "generated_at": "2025-10-25T17:00:00Z",
-    "updated_at": "2026-10-06T00:00:00.000Z"
+    "updated_at": "2026-12-26T00:00:00.000Z",
+    "source_url": "https://beta.infiniteconflict.com/api/manual/game-config",
+    "sync_schedule": "0 6 * * 0",
+    "game_version": "1.0.130"
   },
   "resources": [
     {
@@ -1157,6 +1160,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "launch_site"
         }
       ],
@@ -1209,6 +1216,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "launch_site"
         }
       ],
@@ -1259,6 +1270,10 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
         {
           "type": "structure",
           "id": "launch_site"
@@ -1364,6 +1379,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "colony"
         }
       ],
@@ -1414,6 +1433,10 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
         {
           "type": "structure",
           "id": "colony"
@@ -1524,6 +1547,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "colony"
         }
       ],
@@ -1626,6 +1653,14 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
           "id": "light_weapons_factory"
         }
       ],
@@ -1699,13 +1734,7 @@
             "amount": 20
           }
         ],
-        "effects": [
-          {
-            "type": "MODIFY_ATTRIBUTE",
-            "attribute": "travel_time_reduction",
-            "value": 0.5
-          }
-        ]
+        "effects": []
       },
       "max_per_planet": 1,
       "description": "Reduces travel time for incoming ships"
@@ -1738,6 +1767,10 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
         {
           "type": "structure",
           "id": "leisure_centre"
@@ -1793,6 +1826,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "colony"
         }
       ],
@@ -1844,6 +1881,10 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
         {
           "type": "structure",
           "id": "colony"
@@ -1899,6 +1940,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "colony"
         }
       ],
@@ -1952,6 +1997,10 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
           "id": "colony"
         }
       ],
@@ -1997,6 +2046,10 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
         {
           "type": "structure",
           "id": "colony"
@@ -2050,7 +2103,19 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
           "id": "metropolis"
+        },
+        {
+          "type": "structure",
+          "id": "launch_site"
         },
         {
           "type": "structure",
@@ -2104,6 +2169,14 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
         {
           "type": "structure",
           "id": "metropolis"
@@ -2232,11 +2305,19 @@
       "requirements": [
         {
           "type": "structure",
-          "id": "launch_site"
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
         },
         {
           "type": "structure",
           "id": "metropolis"
+        },
+        {
+          "type": "structure",
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -2248,13 +2329,7 @@
             "amount": 40
           }
         ],
-        "effects": [
-          {
-            "type": "MODIFY_ATTRIBUTE",
-            "attribute": "jump_gate_active",
-            "value": 1
-          }
-        ]
+        "effects": []
       },
       "max_per_planet": 1,
       "description": "Reduces travel time for incoming friendly ships, required on origin and destination"
@@ -2287,6 +2362,14 @@
         ]
       },
       "requirements": [
+        {
+          "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
         {
           "type": "structure",
           "id": "metropolis"
@@ -2341,6 +2424,14 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
           "id": "metropolis"
         }
       ],
@@ -2393,7 +2484,19 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
           "id": "metropolis"
+        },
+        {
+          "type": "structure",
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -2445,7 +2548,19 @@
       "requirements": [
         {
           "type": "structure",
+          "id": "outpost"
+        },
+        {
+          "type": "structure",
+          "id": "colony"
+        },
+        {
+          "type": "structure",
           "id": "metropolis"
+        },
+        {
+          "type": "structure",
+          "id": "launch_site"
         }
       ],
       "operations": {
@@ -2550,6 +2665,7 @@
           "type": "on_complete",
           "effect": "unlock_research",
           "items": [
+            "ql_5",
             "pl_8"
           ]
         }
@@ -4126,7 +4242,7 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
+          "effect": "unlock_unit",
           "item": "merchant"
         }
       ]
@@ -4154,15 +4270,15 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
-          "item": "trader"
-        },
-        {
-          "type": "on_complete",
           "effect": "unlock_research",
           "items": [
             "fast_expansion"
           ]
+        },
+        {
+          "type": "on_complete",
+          "effect": "unlock_unit",
+          "item": "trader"
         }
       ]
     },
@@ -4189,7 +4305,7 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
+          "effect": "unlock_unit",
           "item": "colonization_ship"
         }
       ]
@@ -4280,7 +4396,7 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
+          "effect": "unlock_unit",
           "item": "destroyer"
         }
       ]
@@ -4308,7 +4424,7 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
+          "effect": "unlock_unit",
           "item": "cruiser"
         }
       ]
@@ -4336,7 +4452,14 @@
       "operations": [
         {
           "type": "on_complete",
-          "effect": "unlock_structure",
+          "effect": "unlock_research",
+          "items": [
+            "super_capital_ship_research"
+          ]
+        },
+        {
+          "type": "on_complete",
+          "effect": "unlock_unit",
           "item": "battleship"
         }
       ]
@@ -4845,7 +4968,15 @@
       },
       "consumption": [],
       "requirements": [],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_3"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_3",
@@ -4867,7 +4998,15 @@
       "requirements": [
         "spy_limit_2"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_4"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_4",
@@ -4889,7 +5028,15 @@
       "requirements": [
         "spy_limit_3"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_5"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_5",
@@ -4911,7 +5058,15 @@
       "requirements": [
         "spy_limit_4"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_6"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_6",
@@ -4933,7 +5088,15 @@
       "requirements": [
         "spy_limit_5"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_7"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_7",
@@ -4955,7 +5118,15 @@
       "requirements": [
         "spy_limit_6"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_8"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_8",
@@ -4977,7 +5148,15 @@
       "requirements": [
         "spy_limit_7"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_9"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_9",
@@ -4999,7 +5178,15 @@
       "requirements": [
         "spy_limit_8"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_10"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_10",
@@ -5021,7 +5208,15 @@
       "requirements": [
         "spy_limit_9"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_11"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_11",
@@ -5043,7 +5238,15 @@
       "requirements": [
         "spy_limit_10"
       ],
-      "operations": []
+      "operations": [
+        {
+          "type": "on_complete",
+          "effect": "unlock_research",
+          "items": [
+            "spy_limit_12"
+          ]
+        }
+      ]
     },
     {
       "id": "spy_limit_12",

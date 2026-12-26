@@ -102,11 +102,10 @@ export class Timeline {
   }
 
   /**
-   * Get state at specific turn
-   * Automatically computes turns lazily if not yet computed
+   * Read-only access to the internal simulated state at a specific turn without deep-cloning.
+   * Callers MUST NOT mutate the returned object.
    */
-  getStateAtTurn(turn: number): PlanetState | undefined {
-    // Map turn number to array index (turn 1 = index 0)
+  peekStateAtTurn(turn: number): PlanetState | undefined {
     const initialTurn = this.states[0]?.currentTurn || 1;
     const index = turn - initialTurn;
 
@@ -114,23 +113,19 @@ export class Timeline {
       return undefined;
     }
 
-    // If we've reached stable state and requesting a turn after it, just clone stable state
     if (this.stableFromTurn >= 0 && index > this.stableFromTurn) {
       if (!this.states[index]) {
         const stableState = this.states[this.stableFromTurn];
         this.states[index] = cloneState(stableState);
         this.states[index].currentTurn = stableState.currentTurn + (index - this.stableFromTurn);
       }
-      return cloneState(this.states[index]);
+      return this.states[index];
     }
 
-    // Lazy computation: if requesting a turn we haven't computed yet, compute up to it + buffer
     if (index > this.highestComputedIndex) {
       const targetIndex = Math.min(index + Timeline.LAZY_COMPUTE_BUFFER, this.states.length - 1);
       this.computeUpToIndex(targetIndex);
 
-      // If we still don't have the state (stable state was detected before reaching index),
-      // create it from stable state template
       if (!this.states[index] && this.stableFromTurn >= 0 && index > this.stableFromTurn) {
         const stableState = this.states[this.stableFromTurn];
         this.states[index] = cloneState(stableState);
@@ -138,12 +133,16 @@ export class Timeline {
       }
     }
 
-    // Safety check: ensure state exists before cloning
-    if (!this.states[index]) {
-      return undefined;
-    }
+    return this.states[index];
+  }
 
-    return cloneState(this.states[index]);
+  /**
+   * Get state at specific turn
+   * Automatically computes turns lazily if not yet computed
+   */
+  getStateAtTurn(turn: number): PlanetState | undefined {
+    const state = this.peekStateAtTurn(turn);
+    return state ? cloneState(state) : undefined;
   }
 
   /**
@@ -194,6 +193,26 @@ export class Timeline {
     }
     this.states = expanded;
     this.stableFromTurn = -1; // Invalidate stable-state shortcut — must compute new turns
+  }
+
+  /**
+   * Populate pre-computed turn snapshots produced by the world-level simulator
+   * so Timeline reads return those states directly without re-running per-planet ticks.
+   */
+  hydrateFromWorldStates(statesByWorldTurn: Map<number, PlanetState>, startTurn: number): void {
+    const needed = Math.max(this.states.length, statesByWorldTurn.size);
+    if (needed > this.states.length) {
+      this.extendToTotalTurns(needed);
+    }
+    let highest = 0;
+    for (const [worldTurn, snap] of statesByWorldTurn) {
+      const idx = worldTurn - startTurn;
+      if (idx < 0 || idx >= this.states.length) continue;
+      this.states[idx] = cloneState(snap);
+      if (idx > highest) highest = idx;
+    }
+    this.highestComputedIndex = highest;
+    this.stableFromTurn = -1;
   }
 
   /**

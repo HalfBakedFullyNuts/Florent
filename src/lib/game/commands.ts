@@ -970,6 +970,13 @@ export class GameController {
   }
 
   /**
+   * Read-only state access without deep cloning (callers must not mutate).
+   */
+  peekStateAtTurn(turn: number): PlanetState | undefined {
+    return this.timeline.peekStateAtTurn(turn);
+  }
+
+  /**
    * Get state at specific turn
    */
   getStateAtTurn(turn: number): PlanetState | undefined {

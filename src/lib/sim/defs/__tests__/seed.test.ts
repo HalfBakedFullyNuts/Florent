@@ -362,7 +362,7 @@ describe('Seed Functions', () => {
     it('grants PL6 at the start: no pl_6 research, pl_8 follows Planet Management', () => {
       expect(defs.pl_6).toBeUndefined();
       expect(defs.pl_8.prerequisites).toEqual(['planet_management']);
-      expect(defs.planet_management.effectsOnComplete.unlocks_research).toEqual(['pl_8']);
+      expect(defs.planet_management.effectsOnComplete.unlocks_research).toEqual(['ql_5', 'pl_8']);
     });
 
     it('defines Planet Limit upgrades PL 8 through PL 100 (14 turns each) in sequence', () => {

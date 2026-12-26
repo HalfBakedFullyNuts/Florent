@@ -58,176 +58,26 @@ import {
   normalizeTransportCargo,
 } from '../constants/transport';
 
+import { ITEM_CODE_TABLE, ITEM_ID_TO_CODE } from '../plan/itemCodes';
+import {
+  PLAN_SNAPSHOT_PREFIX,
+  decodeBuildPlan,
+  encodeBuildPlan,
+} from '../plan/codec';
+import { extractBuildPlan } from '../plan/extract';
+import type { BuildPlan } from '../plan/types';
+
 const STATE_VERSION_V1 = 1;
 const STATE_VERSION_V2 = 2;
 const STATE_VERSION_V3 = 3;
 const STATE_VERSION_V4 = 4;
+const STATE_VERSION_V5 = 5;
 const BINARY_STATE_PREFIX = 'b3.';
 const COMPACT_SHARE_PREFIX = 'q4.';
 
-// ---------------------------------------------------------------------------
-// v2 item code table — APPEND ONLY, never reorder existing entries
-// ---------------------------------------------------------------------------
-const V2_ITEM_IDS: readonly string[] = [
-  'army_barracks',           // 0
-  'battleship',              // 1
-  'bomber',                  // 2
-  'colony',                  // 3
-  'command_carrier',         // 4
-  'comms_satellite',         // 5
-  'core_metal_mine',         // 6
-  'core_mineral_extractor',  // 7
-  'cruiser',                 // 8
-  'destroyer',               // 9
-  'energy_booster',          // 10
-  'farm',                    // 11
-  'fighter',                 // 12
-  'food_purifier',           // 13
-  'freighter',               // 14
-  'frigate',                 // 15
-  'habitat',                 // 16
-  'heavy_weapons_factory',   // 17
-  'hospital',                // 18
-  'hydroponics_dome',        // 19
-  'hydroponics_lab',         // 20
-  'hyperspace_beacon',       // 21
-  'invasion_ship',           // 22
-  'jump_gate',               // 23
-  'land_reclamation',        // 24
-  'launch_site',             // 25
-  'leisure_centre',          // 26
-  'light_weapons_factory',   // 27
-  'living_quarters',         // 28
-  'merchant',                // 29
-  'metal_mine',              // 30
-  'metal_refinery',          // 31
-  'metropolis',              // 32
-  'mineral_extractor',       // 33
-  'mineral_processor',       // 34
-  'orbital_clearing',        // 35
-  'outpost',                 // 36
-  'outpost_ship',            // 37
-  'research_lab',            // 38
-  'scientist',               // 39
-  'shipyard',                // 40
-  'solar_array',             // 41
-  'solar_generator',         // 42
-  'solar_station',           // 43
-  'soldier',                 // 44
-  'space_dock',              // 45
-  'strip_metal_mine',        // 46
-  'strip_mineral_extractor', // 47
-  'trader',                  // 48
-  'worker',                  // 49
-  'planet_management',       // 50
-  'resource_collection',     // 51
-  'fleet_technology',        // 52
-  'pl_6',                    // 53
-  'pl_8',                    // 54
-  'pl_10',                   // 55
-  'pl_12',                   // 56
-  'pl_14',                   // 57
-  'pl_16',                   // 58
-  'pl_18',                   // 59
-  'pl_20',                   // 60
-  'pl_22',                   // 61
-  'pl_24',                   // 62
-  'merchant_research',       // 63
-  'trader_research',         // 64
-  'war_ship_design',         // 65
-  'warp_theory',             // 66
-  'destroyer_research',      // 67
-  'cruiser_research',        // 68
-  'battleship_research',     // 69
-  'hyperspace_beacon_research', // 70
-  'jump_gate_research',      // 71
-  'core_metal_mine_research', // 72
-  'core_mineral_extractor_research', // 73
-  'hydroponics_lab_research', // 74
-  'solar_array_research',    // 75
-  'mass_production',         // 76
-  'land_enhancement',        // 77
-  'metal_refinery_research', // 78
-  'mineral_processor_research', // 79
-  'food_purifier_research',  // 80
-  'energy_booster_research', // 81
-  'strip_metal_mine_research', // 82
-  'strip_mineral_extractor_research', // 83
-  'hydroponics_dome_research', // 84
-  'solar_station_research',  // 85
-  'spy_centre',              // 86
-  'scout',                   // 87
-  'colonization_ship',       // 88
-  'fast_expansion',          // 89
-  'ql_5',                    // 90
-  'ql_6',                    // 91
-  'ql_7',                    // 92
-  'ql_8',                    // 93
-  'ql_9',                    // 94
-  'ql_10',                   // 95
-  'pl_26',                   // 96
-  'pl_28',                   // 97
-  'pl_30',                   // 98
-  'pl_32',                   // 99
-  'pl_34',                   // 100
-  'pl_36',                   // 101
-  'pl_38',                   // 102
-  'pl_40',                   // 103
-  'pl_42',                   // 104
-  'pl_44',                   // 105
-  'pl_46',                   // 106
-  'pl_48',                   // 107
-  'pl_50',                   // 108
-  'pl_52',                   // 109
-  'pl_54',                   // 110
-  'pl_56',                   // 111
-  'pl_58',                   // 112
-  'pl_60',                   // 113
-  'pl_62',                   // 114
-  'pl_64',                   // 115
-  'pl_66',                   // 116
-  'pl_68',                   // 117
-  'pl_70',                   // 118
-  'pl_72',                   // 119
-  'pl_74',                   // 120
-  'pl_76',                   // 121
-  'pl_78',                   // 122
-  'pl_80',                   // 123
-  'pl_82',                   // 124
-  'pl_84',                   // 125
-  'pl_86',                   // 126
-  'pl_88',                   // 127
-  'pl_90',                   // 128
-  'pl_92',                   // 129
-  'pl_94',                   // 130
-  'pl_96',                   // 131
-  'pl_98',                   // 132
-  'pl_100',                  // 133
-  'spy_limit_2',             // 134
-  'spy_limit_3',             // 135
-  'spy_limit_4',             // 136
-  'spy_limit_5',             // 137
-  'spy_limit_6',             // 138
-  'spy_limit_7',             // 139
-  'spy_limit_8',             // 140
-  'spy_limit_9',             // 141
-  'spy_limit_10',            // 142
-  'spy_limit_11',            // 143
-  'spy_limit_12',            // 144
-  'reconnaissance_tactics',  // 145
-  'strategic_intelligence',  // 146
-  'resource_larceny',        // 147
-  'industrial_espionage',    // 148
-  'ship_sabotage',           // 149
-  'building_sabotage',       // 150
-  'counter_espionage_hunting', // 151
-  'orbital_ring',            // 152
-  'super_capital_ship_research', // 153
-];
-
-const V2_ITEM_CODE: Record<string, number> = Object.fromEntries(
-  V2_ITEM_IDS.map((id, i) => [id, i])
-);
+// Shared append-only item code table (see src/lib/plan/itemCodes.ts)
+const V2_ITEM_IDS: readonly string[] = ITEM_CODE_TABLE;
+const V2_ITEM_CODE: Record<string, number> = ITEM_ID_TO_CODE;
 
 const V2_LANE_ENC: Record<string, string> = {
   building: 'b', ship: 's', colonist: 'n', research: 'r',
@@ -325,10 +175,11 @@ interface V2CompactPlanetConfig {
   d?: number;
 }
 
-interface GameSnapshot {
+export interface GameSnapshot {
   v: number;
   planets: (V1CompactPlanetConfig | V2CompactPlanetConfig)[];
   cmds: CommandType[];
+  plan?: BuildPlan;
   share?: V2ShareMetadata;
 }
 
@@ -725,7 +576,85 @@ export function encodeGameState(
   }
 }
 
+export function encodePlanSnapshotState(
+  gameState: GameState,
+  shareMetadata?: Partial<ShareMetadata> | null,
+): string {
+  const normalized = normaliseShareMetadata(shareMetadata);
+  const plan = extractBuildPlan(gameState, normalized);
+  return encodeBuildPlan(plan);
+}
+
+function buildPlanToLegacyCommands(plan: BuildPlan): V2CommandType[] {
+  const planets = plan.planets.map((p) => compactPlanetConfigV2(p.config));
+  const research: CompactLanePlan = [];
+  for (const e of plan.research) {
+    if (e.kind === 'wait') {
+      research.push({ waitTurns: e.turns });
+    } else {
+      const code = V2_ITEM_CODE[e.itemId];
+      if (code !== undefined) research.push({ itemCode: code });
+    }
+  }
+  const planetLanes = plan.planets.map((p) => {
+    const mapLane = (entries: typeof p.lanes.building): CompactLanePlan => {
+      const out: CompactLanePlan = [];
+      for (const e of entries) {
+        if (e.kind === 'wait') {
+          out.push({ waitTurns: e.turns });
+        } else if (e.kind === 'item') {
+          const code = V2_ITEM_CODE[e.itemId];
+          if (code !== undefined) {
+            out.push(
+              e.allowShortfall
+                ? { itemCode: code, quantity: e.quantity, allowShortfall: true }
+                : { itemCode: code, quantity: e.quantity },
+            );
+          }
+        }
+      }
+      return out;
+    };
+    return {
+      building: mapLane(p.lanes.building),
+      ship: mapLane(p.lanes.ship),
+      colonist: mapLane(p.lanes.colonist),
+    };
+  });
+  const transfers: PlanetTransferInput[] = plan.flights.map((f) => ({
+    sourcePlanetIndex: f.sourcePlanetIndex,
+    destPlanetIndex: f.destPlanetIndex,
+    shipId: f.shipId,
+    shipCount: f.shipCount,
+    departureTurn: f.departureTurn,
+    travelTicks: f.travelTicks,
+    cargo: normalizeTransportCargo(f.cargo),
+  }));
+  return compactPlanToCommands(planets, research, planetLanes, transfers);
+}
+
+function decodePlanSnapshot(encoded: string): GameSnapshot | null {
+  const plan = decodeBuildPlan(encoded);
+  if (!plan) return null;
+  const planets = plan.planets.map((p) => compactPlanetConfigV2(p.config));
+  const cmds = buildPlanToLegacyCommands(plan);
+  const snapshot: GameSnapshot = {
+    v: STATE_VERSION_V5,
+    planets,
+    cmds,
+    plan,
+  };
+  if (plan.share) {
+    snapshot.share = { n: plan.share.name, a: plan.share.author, t: plan.share.sharedAt };
+  }
+  return snapshot;
+}
+
 export function decodeGameState(encoded: string): GameSnapshot | null {
+  if (encoded.startsWith(PLAN_SNAPSHOT_PREFIX)) {
+    return decodePlanSnapshot(encoded);
+  }
+
   if (encoded.startsWith(COMPACT_SHARE_PREFIX)) {
     return decodeCompactShareSnapshot(encoded);
   }
@@ -749,6 +678,14 @@ export function decodeGameState(encoded: string): GameSnapshot | null {
 }
 
 export function stripShareMetadataFromEncodedState(encoded: string): string {
+  if (encoded.startsWith(PLAN_SNAPSHOT_PREFIX)) {
+    const plan = decodeBuildPlan(encoded);
+    if (!plan?.share) return encoded;
+    const nextPlan: BuildPlan = { ...plan };
+    delete nextPlan.share;
+    return encodeBuildPlan(nextPlan);
+  }
+
   const snapshot = decodeGameState(encoded);
   if (!snapshot?.share) return encoded;
 
@@ -770,7 +707,13 @@ export function stripShareMetadataFromEncodedState(encoded: string): string {
 }
 
 function isSupportedSnapshotVersion(version: number): boolean {
-  return version === STATE_VERSION_V1 || version === STATE_VERSION_V2 || version === STATE_VERSION_V3 || version === STATE_VERSION_V4;
+  return (
+    version === STATE_VERSION_V1 ||
+    version === STATE_VERSION_V2 ||
+    version === STATE_VERSION_V3 ||
+    version === STATE_VERSION_V4 ||
+    version === STATE_VERSION_V5
+  );
 }
 
 // ---------------------------------------------------------------------------

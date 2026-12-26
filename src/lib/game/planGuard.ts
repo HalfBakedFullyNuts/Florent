@@ -25,7 +25,7 @@ export interface ShortfallChoice {
 
 export function diagnoseController(controller: GameController, planTurn: number): PlanDiagnosis {
   const lastTurn = planTurn + controller.getTotalTurns() - 1;
-  return diagnosePlan((turn) => controller.getStateAtTurn(turn), planTurn, lastTurn);
+  return diagnosePlan((turn) => controller.peekStateAtTurn(turn), planTurn, lastTurn);
 }
 
 export function beginPlanGuard(controller: GameController, planTurn: number): PlanGuard {
@@ -49,6 +49,8 @@ export function findShortfallChoice(
   const start = controller.getStateAtTurn(planTurn);
   if (!start) return null;
   const waitStart = diagnoseController(controller, planTurn).starts.get(entryId) ?? null;
+  // Already starting at planTurn — cannot possibly start any earlier with shortfall.
+  if (waitStart !== null && waitStart <= planTurn) return null;
   const snapshot = cloneState(start);
   if (!controller.setAllowShortfall(planTurn, laneId, entryId, true)) return null;
   const forcedStart = diagnoseController(controller, planTurn).starts.get(entryId) ?? null;

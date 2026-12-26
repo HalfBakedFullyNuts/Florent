@@ -15,6 +15,17 @@ const eslintConfig = defineConfig([
       'react-hooks/set-state-in-effect': 'off',
     },
   },
+  {
+    files: ['src/lib/sim/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: ['react', 'react-dom', 'next/*', '**/components/**'],
+        },
+      ],
+    },
+  },
   globalIgnores([
     '.next/**',
     'out/**',

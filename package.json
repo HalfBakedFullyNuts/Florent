@@ -1,6 +1,6 @@
 {
   "name": "infinite-conflict-planner",
-  "version": "0.2.107",
+  "version": "0.2.108",
   "private": true,
   "engines": {
     "node": "^24.22.1 || >=26.12.1"
@@ -11,7 +11,9 @@
     "clean": "rimraf out .next",
     "start": "next start",
     "lint": "eslint .",
-    "test": "vitest"
+    "test": "vitest",
+    "sync:game-config": "node scripts/sync-game-config.mjs",
+    "sync:game-config:check": "node scripts/sync-game-config.mjs --check"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.3",
@@ -23,7 +25,8 @@
     "next": "^16.5.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "tailwind-merge": "^3.3.1"
+    "tailwind-merge": "^3.3.1",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@tailwindcss/forms": "^0.5.10",

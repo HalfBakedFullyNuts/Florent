@@ -2,6 +2,9 @@
 
 One- to two-sentence entries, newest first, per CLAUDE.md.
 
+## 2026-12-26 — Weekly official game-config sync, Zustand planner store, BuildPlan v5 (`p5.`), and `simulateWorld`
+Game definitions now sync automatically every Sunday morning (`0 6 * * 0` UTC via `.github/workflows/sync-game-config.yml` and `scripts/sync-game-config.mjs`) against the hard-coded official endpoint `https://beta.infiniteconflict.com/api/manual/game-config`, sharing one canonical append-only `ITEM_CODE_TABLE` (`src/lib/plan/itemCodes.ts`). Planner UI/session state moved from `src/app/page.tsx` into a centralized Zustand store (`src/lib/state/plannerStore.ts`), autosaves/snapshots now serialize as immutable declarative `BuildPlan` v5 (`p5.`) payloads (keeping legacy `v1`/`v2`/`b3.`/`q4.` read-only), and `p5.` plans materialize directly through a unified empire-wide `simulateWorld()` loop (`src/lib/sim/world/simulateWorld.ts`) that ticks global research, planets, and inter-planet flights together.
+
 ## 2026-12-23 — Stockpile-driven colonization, invasion, and transport transfers use scheduled Timeline turn events
 Claiming new planets now launches directly from `Outpost Ship` (custom `travelTicks >= 1`, consuming the ship at departure) or `Invasion Ship` (requiring soldiers, keeping the ship, deducting `soldierCost`, starting the target at 0 workers) in the Ships panel, and `Freighter`/`Merchant`/`Trader` ships load/unload resources and colonists via `GameState.transfers`. Scheduled departures and arrivals register as turn events on `Timeline` (`addTurnEvent`/`setTurnEvents`, disabling `isStableState` until after the latest event) so later queue edits preserve them, and persist backward-compatibly in `b3.`/`q4.` URLs (reusing the `tc` varint for custom ticks/invasion plus `tr`/`ct` transfer commands).
 

@@ -29,15 +29,22 @@ npm run test -- -t "enqueueItem"                         # Pattern match
 
 ## Architecture
 
-**Engine** (`src/lib/sim/engine/`) — pure TS, no React/Next/DOM. Modules:
+**Engine** (`src/lib/sim/engine/` + `src/lib/sim/world/`) — pure TS, no React/Next/DOM. Modules:
 - `types.ts` — domain types (PlanetState, WorkItem, LaneState)
 - `validation.ts` — queue guards, batch clamping
 - `lanes.ts` — lane activation and progression
 - `completions.ts` — completion timing and effects
 - `outputs.ts` — production / consumption math
 - `turn.ts` — deterministic turn sequencing
+- `world/simulateWorld.ts` — unified empire-level turn simulator (all planets + global research + inter-planet flights)
 
-**Orchestration** (`src/lib/game/`) — Commands API, timeline/snapshots, selectors. Fully React-free (the former `GameStateContext.tsx` was removed as dead code — see ADRs).
+**Plan & Codec** (`src/lib/plan/`) — immutable `BuildPlan` v5 schema, canonical append-only `ITEM_CODE_TABLE`, compact `p5.` snapshot codec, and `materializeBuildPlan()` (legacy `v1`/`v2`/`b3.`/`q4.` remain read-only in `urlState.ts`).
+
+**State Store** (`src/lib/state/plannerStore.ts`) — centralized Zustand store for planner UI/session state, undo stack, and snapshot hydration.
+
+**Official Game-Config Sync** (`src/lib/game/gameConfigSync.ts`, `scripts/sync-game-config.mjs`, `.github/workflows/sync-game-config.yml`) — hard-coded to `https://beta.infiniteconflict.com/api/manual/game-config` and scheduled every Sunday morning (`0 6 * * 0` UTC).
+
+**Orchestration** (`src/lib/game/`) — Commands API, timeline/snapshots, selectors. Fully React-free.
 
 **UI** (`src/components/`, `src/app/`) — Next.js 14 App Router. Client components must start with `"use client"`.
 
@@ -103,7 +110,7 @@ Max 3 lines per function explaining purpose and logic in plain English. Prefer w
 
 ## Versioning
 
-Current version lives in **two places**: `package.json` and the footer in `src/app/page.tsx`. Increment the patch version by 0.0.1 for every change delivered — no exceptions. Update both locations together.
+Current version lives in **`package.json`** (`src/app/page.tsx` imports `packageJson.version` directly so the footer stays in sync automatically). Increment the patch version by 0.0.1 for every change delivered — no exceptions.
 
 ## Strategy
 
