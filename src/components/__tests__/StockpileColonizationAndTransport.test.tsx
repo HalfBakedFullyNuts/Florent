@@ -141,6 +141,64 @@ describe('PlanetDashboard Ships stockpile actions', () => {
     fireEvent.click(screen.getByRole('button', { name: /cancel transfer/i }));
     expect(onCancelTransfer).toHaveBeenCalledWith('tr_1');
   });
+
+  it('bounds many transfers inside a scrollable container, surfaces in-transit rows first, and links to the Cargo tab', () => {
+    const onOpenCargo = vi.fn();
+    const manyTransfers = [
+      {
+        id: 'tr_arrived',
+        direction: 'out' as const,
+        peerName: 'P2 Arrived',
+        shipName: 'Freighter',
+        shipCount: 1,
+        departureTurn: 1,
+        arrivalTurn: 3,
+        cargoSummary: 'Empty',
+      },
+      {
+        id: 'tr_active',
+        direction: 'in' as const,
+        peerName: 'P3 Active',
+        shipName: 'Freighter',
+        shipCount: 1,
+        departureTurn: 4,
+        arrivalTurn: 8,
+        cargoSummary: '10k M',
+      },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `tr_future_${i}`,
+        direction: 'out' as const,
+        peerName: `P2 Future ${i}`,
+        shipName: 'Freighter',
+        shipCount: 1,
+        departureTurn: 10 + i * 2,
+        arrivalTurn: 12 + i * 2,
+        cargoSummary: 'Empty',
+      })),
+    ];
+
+    render(
+      <PlanetDashboard
+        summary={{ ...BASE_SUMMARY, turn: 5 }}
+        defs={DEFS}
+        transfers={manyTransfers}
+        onOpenCargo={onOpenCargo}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: /scheduled transfers/i });
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toContain('max-h-');
+    expect(screen.getByText('14')).toBeInTheDocument();
+    expect(screen.getByText('1 in transit')).toBeInTheDocument();
+
+    // Active/in-transit transfer is prioritized ahead of already-arrived T1->T3 history
+    const items = list.querySelectorAll('li');
+    expect(items[0].textContent).toContain('P3 Active');
+
+    fireEvent.click(screen.getByRole('button', { name: /open cargo/i }));
+    expect(onOpenCargo).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('AddPlanetModal custom travel ticks and invasion mode', () => {

@@ -142,7 +142,7 @@ export const CargoQueuePanel = React.memo(function CargoQueuePanel({
           No cargo or ship moves scheduled for this planet yet. Pick a transport ship on the left to send cargo or relocate empty ships.
         </div>
       ) : (
-        <ul className="divide-y divide-filament/60">
+        <ul className="scroll-nebula max-h-[34rem] divide-y divide-filament/60 overflow-y-auto">
           {transfers.map((tr) => {
             const status = getTransferStatus(tr, currentTurn);
             const rowBorder = tr.warning

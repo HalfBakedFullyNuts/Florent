@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from 'react';
-import { AlertTriangle, ExternalLink, Hammer, Package, Rocket, Swords, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ExternalLink, Hammer, Package, Rocket, Swords, X } from 'lucide-react';
 import type { PlanetSummary as PlanetSummaryType } from '../lib/game/selectors';
 import { ManualLink } from '@/components/ui/ManualLink';
 import { MANUAL_LINKS } from '../lib/constants/manualLinks';
@@ -46,6 +46,8 @@ export interface PlanetDashboardProps {
   onCancelTransfer?: (transferId: string) => void;
   /** Jumps the timeline when a user clicks a turn badge in fleet transfers. */
   onTurnClick?: (turn: number) => void;
+  /** Opens the Cargo workbench tab to manage all scheduled transfers. */
+  onOpenCargo?: () => void;
 }
 
 const SHIP_SORT_ORDER: Record<string, number> = {
@@ -173,6 +175,7 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
   transfers,
   onCancelTransfer,
   onTurnClick,
+  onOpenCargo,
 }: PlanetDashboardProps) {
   const shipsList = useMemo(() => {
     return Object.entries(summary.ships)
@@ -210,7 +213,11 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
         extra={<ManualLink topic="travelTimes" label="IC manual: travel times" />}
       >
         {shipsList.length > 0 ? (
-          <ul className="flex flex-col">
+          <ul
+            className={`scroll-nebula -mr-2 flex flex-col overflow-y-auto pr-2 ${
+              transfers && transfers.length > 0 ? 'max-h-[144px]' : 'max-h-[232px]'
+            }`}
+          >
             {shipsList.map((ship) => {
               const action = getShipAction(ship.id, summary.population.soldiers, {
                 onColonize,
@@ -220,7 +227,7 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
                 canTransport,
               });
               return (
-                <li key={ship.id} className="flex h-8 items-center justify-between border-b border-filament/60 text-sm font-semibold last:border-0">
+                <li key={ship.id} className="flex h-8 shrink-0 items-center justify-between border-b border-filament/60 text-sm font-semibold last:border-0">
                   {action ? (
                     <button
                       type="button"
@@ -259,64 +266,13 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
           <p className="py-4 text-center text-sm text-ink-3">No ships</p>
         )}
         {transfers && transfers.length > 0 && (
-          <div className="mt-2 border-t border-filament pt-2">
-            <div className="eyebrow mb-1">Transfers</div>
-            <ul className="space-y-1 text-xs">
-              {transfers.map((tr) => (
-                <li key={tr.id} className="flex items-start justify-between gap-1.5 rounded-ctl bg-void/70 px-2 py-1">
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-ink">
-                      {tr.direction === 'out' ? `→ ${tr.peerName}` : `← ${tr.peerName}`}{' '}
-                      {onTurnClick ? (
-                        <span className="inline-flex items-center gap-0.5 text-ink-3">
-                          <button
-                            type="button"
-                            onClick={() => onTurnClick(tr.departureTurn)}
-                            title={`Jump to departure turn T${tr.departureTurn}`}
-                            className="rounded-sm font-semibold text-halpha-soft hover:underline"
-                          >
-                            T{tr.departureTurn}
-                          </button>
-                          <span aria-hidden="true">→</span>
-                          <button
-                            type="button"
-                            onClick={() => onTurnClick(tr.arrivalTurn)}
-                            title={`Jump to arrival turn T${tr.arrivalTurn}`}
-                            className="rounded-sm font-semibold text-oiii hover:underline"
-                          >
-                            T{tr.arrivalTurn}
-                          </button>
-                        </span>
-                      ) : (
-                        <span className="text-ink-3">
-                          T{tr.departureTurn}→T{tr.arrivalTurn}
-                        </span>
-                      )}
-                    </div>
-                    <div className="truncate text-ink-2">
-                      {tr.shipCount}× {tr.shipName} · {tr.cargoSummary}
-                    </div>
-                    {tr.warning && (
-                      <div className="mt-0.5 text-[11px] font-semibold text-danger">
-                        {tr.warning}
-                      </div>
-                    )}
-                  </div>
-                  {onCancelTransfer && (
-                    <button
-                      type="button"
-                      onClick={() => onCancelTransfer(tr.id)}
-                      aria-label={`Cancel transfer to ${tr.peerName}`}
-                      title="Cancel scheduled transfer"
-                      className="btn btn-ghost btn-sm btn-icon h-5! w-5! shrink-0 text-ink-3 hover:text-danger!"
-                    >
-                      <X aria-hidden="true" className="h-3! w-3!" />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
+          <TransfersCompactSection
+            transfers={transfers}
+            currentTurn={summary.turn}
+            onTurnClick={onTurnClick}
+            onCancelTransfer={onCancelTransfer}
+            onOpenCargo={onOpenCargo}
+          />
         )}
         <div className="mt-auto flex items-center justify-between border-t border-filament pt-2 text-sm font-semibold">
           <span className="text-ink-2">Planet limit</span>
@@ -343,6 +299,145 @@ export const PlanetDashboard = React.memo(function PlanetDashboard({
     </div>
   );
 });
+
+function TransfersCompactSection({
+  transfers,
+  currentTurn,
+  onTurnClick,
+  onCancelTransfer,
+  onOpenCargo,
+}: {
+  transfers: PlanetTransferDisplay[];
+  currentTurn: number;
+  onTurnClick?: (turn: number) => void;
+  onCancelTransfer?: (transferId: string) => void;
+  onOpenCargo?: () => void;
+}) {
+  const activeCount = transfers.filter(
+    (tr) => tr.departureTurn <= currentTurn && currentTurn < tr.arrivalTurn,
+  ).length;
+  const warningCount = transfers.filter((tr) => Boolean(tr.warning)).length;
+
+  // Surface in-transit and upcoming transfers ahead of already-arrived history so the
+  // bounded preview always shows what matters at the viewed turn.
+  const ordered = useMemo(() => {
+    const rank = (tr: PlanetTransferDisplay) => {
+      if (tr.warning) return 0;
+      if (tr.departureTurn <= currentTurn && currentTurn < tr.arrivalTurn) return 1;
+      if (tr.departureTurn > currentTurn) return 2;
+      return 3;
+    };
+    return [...transfers].sort(
+      (a, b) => rank(a) - rank(b) || a.departureTurn - b.departureTurn,
+    );
+  }, [transfers, currentTurn]);
+
+  return (
+    <div className="mt-2 border-t border-filament pt-2">
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <span className="eyebrow">Transfers</span>
+        <span className="chip h-4 px-1.5 text-[11px]">{transfers.length}</span>
+        {activeCount > 0 && (
+          <span className="chip h-4 border-oiii/40 px-1.5 text-[11px] text-oiii">
+            {activeCount} in transit
+          </span>
+        )}
+        {warningCount > 0 && (
+          <span className="chip h-4 border-danger/50 px-1.5 text-[11px] text-danger">
+            {warningCount} warning{warningCount === 1 ? '' : 's'}
+          </span>
+        )}
+        {onOpenCargo && (
+          <button
+            type="button"
+            onClick={onOpenCargo}
+            className="ml-auto inline-flex items-center gap-0.5 rounded-sm text-[11px] font-semibold text-oiii hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-oiii"
+            title="Open the Cargo tab to view and manage all transfers"
+          >
+            Open Cargo
+            <ArrowRight aria-hidden="true" className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+
+      <ul
+        aria-label="Scheduled transfers"
+        className="scroll-nebula -mr-2 max-h-[104px] space-y-1 overflow-y-auto pr-2 text-xs"
+      >
+        {ordered.map((tr) => {
+          const isInTransit = tr.departureTurn <= currentTurn && currentTurn < tr.arrivalTurn;
+          const isArrived = tr.arrivalTurn <= currentTurn;
+          const rowTone = tr.warning
+            ? 'border-l-2 border-l-danger bg-danger/10'
+            : isInTransit
+              ? 'border-l-2 border-l-oiii bg-oiii/10'
+              : isArrived
+                ? 'bg-void/50 opacity-70'
+                : 'bg-void/70';
+
+          return (
+            <li
+              key={tr.id}
+              className={`flex items-start justify-between gap-1.5 rounded-ctl px-2 py-1 ${rowTone}`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1 truncate font-semibold text-ink">
+                  <span className="truncate">
+                    {tr.direction === 'out' ? `→ ${tr.peerName}` : `← ${tr.peerName}`}
+                  </span>
+                  {onTurnClick ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-ink-3">
+                      <button
+                        type="button"
+                        onClick={() => onTurnClick(tr.departureTurn)}
+                        title={`Jump to departure turn T${tr.departureTurn}`}
+                        className="rounded-sm font-semibold text-halpha-soft hover:underline"
+                      >
+                        T{tr.departureTurn}
+                      </button>
+                      <span aria-hidden="true">→</span>
+                      <button
+                        type="button"
+                        onClick={() => onTurnClick(tr.arrivalTurn)}
+                        title={`Jump to arrival turn T${tr.arrivalTurn}`}
+                        className="rounded-sm font-semibold text-oiii hover:underline"
+                      >
+                        T{tr.arrivalTurn}
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-ink-3">
+                      T{tr.departureTurn}→T{tr.arrivalTurn}
+                    </span>
+                  )}
+                </div>
+                <div className="truncate text-ink-2">
+                  {tr.shipCount}× {tr.shipName} · {tr.cargoSummary}
+                </div>
+                {tr.warning && (
+                  <div className="mt-0.5 text-[11px] font-semibold text-danger">
+                    {tr.warning}
+                  </div>
+                )}
+              </div>
+              {onCancelTransfer && (
+                <button
+                  type="button"
+                  onClick={() => onCancelTransfer(tr.id)}
+                  aria-label={`Cancel transfer to ${tr.peerName}`}
+                  title="Cancel scheduled transfer"
+                  className="btn btn-ghost btn-sm btn-icon h-6! w-6! shrink-0 text-ink-3 hover:text-danger!"
+                >
+                  <X aria-hidden="true" className="h-3! w-3!" />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 function ResourcesTable({ summary, stocksEstimated }: { summary: PlanetSummaryType; stocksEstimated?: boolean }) {
   return (

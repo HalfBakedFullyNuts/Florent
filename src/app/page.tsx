@@ -2885,6 +2885,7 @@ export default function Home() {
                   transfers={currentPlanetTransfers}
                   onCancelTransfer={handleCancelTransfer}
                   onTurnClick={setViewTurn}
+                  onOpenCargo={() => setActiveTab("cargo")}
                 />
               ) : (
                 <div className="callout border-l-caution items-center justify-between gap-4 max-md:flex-col max-md:items-start">
